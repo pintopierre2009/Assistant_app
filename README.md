@@ -4,6 +4,8 @@ Assistant personnel : chat et voix en français, recherche web, mémoire et tâc
 
 - `index.html` : la page, installable sur téléphone (`manifest.webmanifest`, `icon.svg`).
 - `supabase/functions/jarvis` : la fonction Edge qui appelle Claude. Secret requis : `ANTHROPIC_API_KEY`.
+- `supabase/functions/skadi-voix` : la voix, avec Google Cloud Text-to-Speech. Secret requis : `GOOGLE_TTS_KEY`.
+  Sans ce secret, Skadi parle avec la voix de l'appareil.
 - `supabase/migrations` : les tables `jarvis_*`.
 
 « Jarvis » était le premier nom de l'assistant : la fonction et les tables le conservent.

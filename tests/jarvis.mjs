@@ -34,6 +34,7 @@ function stub() {
   };
   window.SpeechSynthesisUtterance = class { constructor(text) { this.text = text; } };
   window.__queue = [];
+  window.__tts = [];
   // Dictée et synthèse vocale pilotées par le test.
   window.SpeechRecognition = class { constructor() { window.__reco = this; } start() {} stop() { this.onend(); } };
   Object.defineProperty(window, "speechSynthesis", { value: {
@@ -51,7 +52,19 @@ function stub() {
       signInWithPassword: async () => { notify("SIGNED_IN", { user }); return { data: { user }, error: null }; },
       signOut: async () => notify("SIGNED_OUT", null),
     },
-    functions: { invoke: async (_n, { body }) => {
+    functions: { invoke: async (name, { body }) => {
+      if (name === "skadi-voix") {
+        window.__tts.push(body);
+        if (window.__ttsError) return { data: null, error: { context: new Response(JSON.stringify({ error: window.__ttsError })) } };
+        // Un son grave de 3 secondes, au format WAV.
+        const n = 24000, b = new DataView(new ArrayBuffer(44 + n * 2));
+        const txt = (o, t) => [...t].forEach((c, i) => b.setUint8(o + i, c.charCodeAt(0)));
+        txt(0, "RIFF"); b.setUint32(4, 36 + n * 2, true); txt(8, "WAVEfmt "); b.setUint32(16, 16, true); b.setUint16(20, 1, true); b.setUint16(22, 1, true);
+        b.setUint32(24, 8000, true); b.setUint32(28, 16000, true); b.setUint16(32, 2, true); b.setUint16(34, 16, true); txt(36, "data"); b.setUint32(40, n * 2, true);
+        for (let i = 0; i < n; i++) b.setInt16(44 + i * 2, 9000 * Math.sin(i / 6), true);
+        let raw = ""; for (const c of new Uint8Array(b.buffer)) raw += String.fromCharCode(c);
+        return { data: { audio: btoa(raw) }, error: null };
+      }
       window.__sent = body;
       await new Promise((r) => { window.__answer = r; });
       if (body.message === "panne") return { data: null, error: { context: new Response(JSON.stringify({ error: "Limite atteinte." })) } };
@@ -98,11 +111,13 @@ try {
   await capture("reflexion");
   await page.evaluate(() => window.__answer());
   await page.waitForSelector("text=✓ Tâche ajoutée");
-  assert.equal(await mode(), "parole");
-  await page.evaluate(() => window.__queue[0].onboundary());
+  const until = (m) => page.waitForSelector(`#app[data-mode="${m}"]`);
+  await until("parole");
+  assert.deepEqual(await page.evaluate(() => window.__tts[0]), { texte: "C’est noté.", voix: "Aoede" }, "la voix Google Cloud est utilisée par défaut");
+  assert.equal(await page.evaluate(() => window.__queue.length), 0, "la voix de l’appareil reste silencieuse");
   await capture("parole");
-  assert.equal(await page.evaluate(() => window.__queue[0].voice.name), "Microsoft Vivienne Natural", "la voix française la plus naturelle est choisie");
   assert.deepEqual(await page.evaluate(() => phrases("Il fait 3.5 degrés. Couvrez-vous ! Source : https://a.fr/x")), ["Il fait 3.5 degrés.", "Couvrez-vous !", "Source :"]);
+  assert.deepEqual(await page.evaluate(() => batches(["Un.", "Deux.", "Trois.", "x".repeat(2000)]).map((b) => b.length)), [3, 12, 1200, 800]);
   await page.click("#orb");
   assert.equal(await mode(), "repos", "toucher la sphère doit interrompre la lecture");
   assert.equal(await page.evaluate(() => window.__sent.message), "Ajoute : appeler le dentiste");
@@ -111,12 +126,21 @@ try {
   assert.equal(await page.isEnabled("#send"), true);
 
   await page.click("#toggle");
-  assert.deepEqual(await page.$$eval("#pick option", (o) => o.map((x) => x.value)), ["Microsoft Vivienne Natural", "Thomas", "Eddy"]);
-  await page.selectOption("#pick", "Thomas");
-  assert.equal(await page.evaluate(() => window.__queue[0].voice.name), "Thomas", "choisir une voix la fait entendre");
+  // Voix de l'appareil : les plus naturelles d'abord, écoutées dès le choix.
+  assert.deepEqual(await page.$$eval("#pick option", (o) => o.map((x) => x.value).filter((v) => v.startsWith("a:"))), ["a:Microsoft Vivienne Natural", "a:Thomas", "a:Eddy"]);
+  await page.selectOption("#pick", "a:Thomas");
+  assert.equal(await page.evaluate(() => window.__queue[0].voice.name), "Thomas");
   await capture("reglages");
   await page.evaluate(() => { for (const u of window.__queue) u.onend(); });
   assert.equal(await mode(), "repos", "la sphère revient au repos à la fin de la lecture");
+  // Voix en ligne en panne : l'essai affiche la cause, une réponse passe à l'appareil.
+  await page.evaluate(() => { window.__ttsError = "Clé absente."; window.__queue = []; });
+  await page.selectOption("#pick", "g:Charon");
+  await page.waitForSelector(".msg.err:has-text('Clé absente.')");
+  await page.evaluate(() => say("Bonjour. Tout va bien."));
+  await until("parole");
+  assert.deepEqual(await page.evaluate(() => window.__queue.map((u) => u.text)), ["Bonjour.", "Tout va bien."]);
+  await page.evaluate(() => hush());
   await page.click('#tasks button:has-text("Fait")');
   await page.waitForSelector("text=Aucune tâche");
   assert.equal(await page.evaluate(() => window.__tables.jarvis_taches[0].fait), true);
