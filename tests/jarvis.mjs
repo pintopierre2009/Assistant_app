@@ -1,4 +1,4 @@
-// Test de la page Jarvis dans Chromium, sans réseau : connexion, envoi d'un
+// Test de la page Skadi dans Chromium, sans réseau : connexion, envoi d'un
 // message, affichage des actions, échappement du HTML, tâches et erreurs.
 import { chromium } from "playwright";
 import { pathToFileURL } from "node:url";
@@ -87,7 +87,7 @@ try {
   await page.waitForSelector("#login", { state: "visible" });
   assert.equal(await page.locator(".msg").count(), 0, "la conversation doit disparaître à la déconnexion");
   assert.deepEqual(errors, []);
-  console.log("Jarvis : test réussi");
+  console.log("Skadi : test réussi");
 } finally {
   await browser.close();
 }
