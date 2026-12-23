@@ -8,7 +8,8 @@ import assert from "node:assert/strict";
 
 function stub() {
   const user = { id: "u-test" };
-  const tables = { jarvis_messages: [], jarvis_memoire: [], jarvis_taches: [] };
+  const tables = { jarvis_messages: [], jarvis_memoire: [], jarvis_taches: [], skadi_evenements: [], skadi_rappels: [], skadi_notes: [], skadi_appareils: [],
+    skadi_articles: [{ id: 1, liste: "courses", article: "Lait" }] };
   window.__tables = tables;
   let next = 1;
   let notify = () => {};
@@ -16,13 +17,15 @@ function stub() {
     let op = "select", payload, desc = false;
     const eqs = [];
     const q = {
-      select: () => q, limit: () => q,
+      select: () => q, limit: () => q, gte: () => q,
+      upsert: (v) => { op = "upsert"; payload = v; return q; },
       order: (_c, o) => { desc = o?.ascending === false; return q; },
       eq: (k, v) => { eqs.push([k, v]); return q; },
       update: (v) => { op = "update"; payload = v; return q; },
       delete: () => { op = "delete"; return q; },
       then: (ok, ko) => {
         const hit = (r) => eqs.every(([k, v]) => r[k] === v);
+        if (op === "upsert") tables[t].push(payload);
         let data = tables[t].filter(hit);
         if (op === "update") data.forEach((r) => Object.assign(r, payload));
         if (op === "delete") tables[t] = tables[t].filter((r) => !hit(r));
@@ -47,6 +50,18 @@ function stub() {
     }
     terminate() {}
   };
+  // Abonnement aux notifications simulé.
+  let sub = null;
+  const reg = { pushManager: {
+    getSubscription: async () => sub,
+    subscribe: async (o) => {
+      window.__pushKey = o.applicationServerKey.length;
+      sub = { endpoint: "https://fcm.googleapis.com/x", toJSON: () => ({ endpoint: "https://fcm.googleapis.com/x", keys: { p256dh: "p", auth: "a" } }), unsubscribe: async () => { sub = null; } };
+      return sub;
+    },
+  } };
+  Object.defineProperty(navigator, "serviceWorker", { value: { register: async () => reg, ready: Promise.resolve(reg), getRegistration: async () => reg } });
+  window.Notification = class { static requestPermission = async () => "granted"; };
   // Dictée et synthèse vocale pilotées par le test.
   window.SpeechRecognition = class { constructor() { window.__reco = this; } start() {} stop() { this.onend(); } };
   Object.defineProperty(window, "speechSynthesis", { value: {
@@ -69,7 +84,7 @@ function stub() {
       await new Promise((r) => { window.__answer = r; });
       if (body.message === "panne") return { data: null, error: { context: new Response(JSON.stringify({ error: "Limite atteinte." })) } };
       tables.jarvis_taches.push({ id: next++, titre: "Appeler le dentiste", echeance: null, fait: false });
-      return { data: { reponse: "C’est noté. <img src=x onerror=alert(1)> https://example.com/a.", actions: ["Tâche ajoutée : Appeler le dentiste"] }, error: null };
+      return { data: { reponse: "C’est noté. <img src=x onerror=alert(1)> https://example.com/a.", actions: ["Tâche ajoutée : Appeler le dentiste"], minuteurs: body.message === "Ma journée" ? [{ secondes: 2, nom: "thé" }] : [] }, error: null };
     } },
   }) };
 }
@@ -81,6 +96,7 @@ try {
   page.on("pageerror", (e) => errors.push(e.message));
   await page.route(/^https?:/, (r) => /supabase-js/.test(r.request().url())
     ? r.fulfill({ contentType: "application/javascript", body: `(${stub})()` }) : r.abort());
+  await page.route(/skadi-rappels/, (r) => r.fulfill({ json: { cle: Buffer.alloc(65, 4).toString("base64url") }, headers: { "access-control-allow-origin": "*" } }));
   await page.goto(pathToFileURL(resolve("index.html")).href);
 
   await page.fill("#email", "test@example.com");
@@ -162,8 +178,33 @@ try {
   assert.equal(await page.inputValue("#text"), "panne", "le message refusé doit pouvoir être renvoyé");
   assert.equal(await mode(), "repos");
 
+  // Notifications : activées puis désactivées, l'appareil est enregistré puis oublié.
+  const appareils = () => page.evaluate(() => window.__tables.skadi_appareils.length);
+  await page.click("#notif");
+  await page.waitForSelector("#notif:has-text('Désactiver')");
+  assert.equal(await appareils(), 1);
+  assert.equal(await page.evaluate(() => window.__pushKey), 65);
+  await page.click("#notif");
+  await page.waitForSelector("#notif:has-text('Activer les')");
+  assert.equal(await appareils(), 0);
+  await page.click("#notif");
+  await page.waitForSelector("#notif:has-text('Désactiver')");
+
+  // Listes, demande rapide et minuteur.
+  await page.click('#listes button:has-text("Retirer")');
+  await page.waitForSelector("text=Aucune liste");
+  await page.click("#toggle");
+  await page.click('#quick button:has-text("Ma journée")');
+  await page.evaluate(() => window.__answer());
+  await page.waitForSelector("#timers li:has-text('thé : 0:0')");
+  await capture("minuteur");
+  await page.waitForSelector("text=Minuteur terminé : thé");
+  assert.equal(await page.locator("#timers li").count(), 0);
+  await page.click("#toggle");
+
   await page.click("#logout");
   await page.waitForSelector("#login", { state: "visible" });
+  assert.equal(await appareils(), 0, "la déconnexion arrête les notifications");
   assert.equal(await page.locator(".msg").count(), 0, "la conversation doit disparaître à la déconnexion");
   assert.deepEqual(errors, []);
   console.log("Skadi : test réussi");

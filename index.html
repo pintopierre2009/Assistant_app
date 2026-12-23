@@ -8,6 +8,7 @@
 <meta name="theme-color" content="#0B1218">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon-192.png">
 <style>
 :root{color-scheme:dark;--bg:#0B1218;--surface:#14202A;--ink:#E6EEF3;--muted:#93A6B3;--line:#263643;--accent:#5CC8E8;--accent-ink:#06202A;--warn:#F2A48F}
 *{box-sizing:border-box}[hidden]{display:none!important}
@@ -38,6 +39,10 @@ textarea{resize:none;field-sizing:content;max-height:160px}
 #panel small{color:var(--muted);display:block}
 #login{max-width:340px;width:100%;margin:auto;display:grid;gap:12px}#login p{margin:0}
 .muted{color:var(--muted)}
+#timers{list-style:none;margin:0;padding:0}#timers li{display:flex;align-items:center;gap:10px;padding:4px 0}#timers span{flex:1;font-variant-numeric:tabular-nums}
+#quick{display:flex;gap:8px;overflow-x:auto;padding-bottom:8px;flex:none}#quick[hidden]{display:none}#quick .btn{white-space:nowrap;flex:none}
+#panel small{white-space:pre-wrap}
+#app:has(#panel:not([hidden])) #stage{height:96px}#app:has(#panel:not([hidden])) #quick{display:none}#panel:not([hidden]){max-height:70%}
 </style>
 </head>
 <body>
@@ -55,8 +60,14 @@ textarea{resize:none;field-sizing:content;max-height:160px}
 <button type="submit" class="btn primary">Se connecter</button>
 <p class="err" id="login-err" role="alert"></p>
 </form>
-<section id="panel" aria-label="Tâches, mémoire et réglages" hidden>
+<section id="panel" aria-label="Agenda, rappels, listes, mémoire et réglages" hidden>
+<h2>Agenda</h2><ul id="agenda"></ul>
+<h2>Rappels</h2><ul id="rappels"></ul>
+<div><button type="button" class="btn" id="notif">Activer les notifications</button>
+<p class="muted" id="notif-info" role="status"></p></div>
 <h2>À faire</h2><ul id="tasks"></ul>
+<h2>Listes</h2><ul id="listes"></ul>
+<h2>Notes</h2><ul id="notes"></ul>
 <h2>Ce que Skadi retient</h2><ul id="mem"></ul>
 <div><h2><label for="pick">Voix de Skadi</label></h2>
 <select id="pick"></select>
@@ -65,6 +76,13 @@ textarea{resize:none;field-sizing:content;max-height:160px}
 <button type="button" class="btn" id="logout">Se déconnecter</button>
 </section>
 <div id="log" role="log" aria-label="Conversation" hidden></div>
+<ul id="timers" aria-label="Minuteurs"></ul>
+<div id="quick" hidden>
+<button type="button" class="btn">Ma journée</button>
+<button type="button" class="btn">Quel temps fait-il ?</button>
+<button type="button" class="btn">Ma liste de courses</button>
+<button type="button" class="btn">Au menu aujourd’hui</button>
+</div>
 <form id="ask" hidden>
 <button type="button" class="btn" id="mic" aria-pressed="false" hidden>Parler</button>
 <textarea id="text" rows="1" maxlength="8000" aria-label="Votre message" placeholder="Votre message"></textarea>
@@ -360,6 +378,7 @@ async function send(text){
   }catch(e){out={error:'Skadi est injoignable. Vérifiez votre connexion et réessayez.'}}
   if(out.reponse)bubble('bot',out.reponse);
   for(const a of out.actions||[])bubble('done','✓ '+a);
+  for(const m of out.minuteurs||[])lancer(m.secondes,m.nom);
   if(out.error){bubble('err',out.error);if(!$('text').value)$('text').value=text}
   setBusy(false);
   if(out.reponse&&voice)say(out.reponse);
@@ -371,36 +390,119 @@ function row(list,text,sub,label,act){
   s.textContent=text;
   if(sub){const m=document.createElement('small');m.textContent=sub;s.append(m)}
   b.type='button';b.className='btn';b.textContent=label;b.setAttribute('aria-label',label+' : '+text);
-  b.onclick=async()=>{b.disabled=true;const {error}=await act();if(error){b.disabled=false;bubble('err','La modification n’a pas été enregistrée.');return}loadPanel()};
+  b.onclick=async()=>{b.disabled=true;const res=await act();if(!res){b.disabled=false;return}if(res.error){b.disabled=false;bubble('err','La modification n’a pas été enregistrée.');return}loadPanel()};
   li.append(s,b);list.append(li);
 }
 function empty(list,text){const li=document.createElement('li');li.className='muted';li.textContent=text;list.append(li)}
+const dateHeure=v=>new Date(v).toLocaleString('fr-FR',{weekday:'short',day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'});
+const REPETE={jour:'tous les jours',semaine_ouvree:'du lundi au vendredi',semaine:'toutes les semaines',mois:'tous les mois'};
+// Chaque rubrique du menu : sa liste, sa lecture, ses lignes et son bouton.
+const RUBRIQUES=[
+  {id:'agenda',lire:()=>sb.from('skadi_evenements').select('id,titre,debut,lieu').gte('debut',new Date(new Date().setHours(0,0,0,0)).toISOString()).order('debut').limit(50),
+    ligne:x=>[x.titre,dateHeure(x.debut)+(x.lieu?' · '+x.lieu:'')],bouton:'Supprimer',table:'skadi_evenements',vide:'Rien de prévu. Dites « dentiste mardi à 15 h, rappelle-moi une heure avant ».'},
+  {id:'rappels',lire:()=>sb.from('skadi_rappels').select('id,texte,quand,repetition').eq('envoye',false).order('quand').limit(50),
+    ligne:x=>[x.texte,dateHeure(x.quand)+(x.repetition?' · '+REPETE[x.repetition]:'')],bouton:'Annuler',table:'skadi_rappels',vide:'Aucun rappel. Dites « rappelle-moi de sortir les poubelles à 20 h ».'},
+  {id:'tasks',lire:()=>sb.from('jarvis_taches').select('id,titre,echeance').eq('fait',false).order('id'),
+    ligne:x=>[x.titre,x.echeance?dateHeure(x.echeance):''],bouton:'Fait',agir:x=>sb.from('jarvis_taches').update({fait:true}).eq('id',x.id),vide:'Aucune tâche. Dites « ajoute : appeler le dentiste ».'},
+  {id:'listes',lire:()=>sb.from('skadi_articles').select('id,liste,article').order('liste').order('id'),
+    ligne:x=>[x.article,x.liste],bouton:'Retirer',table:'skadi_articles',vide:'Aucune liste. Dites « ajoute du lait et du pain aux courses ».'},
+  {id:'notes',lire:()=>sb.from('skadi_notes').select('id,titre,contenu').order('id',{ascending:false}).limit(50),
+    ligne:x=>[x.titre,x.contenu],bouton:'Supprimer',table:'skadi_notes',sur:true,vide:'Aucune note. Dites « note cette idée : … ».'},
+  {id:'mem',lire:()=>sb.from('jarvis_memoire').select('id,contenu').order('id'),
+    ligne:x=>[x.contenu,''],bouton:'Oublier',table:'jarvis_memoire',vide:'Rien pour le moment.'},
+];
 async function loadPanel(){
-  const [t,m]=await Promise.all([
-    sb.from('jarvis_taches').select('id,titre,echeance').eq('fait',false).order('id'),
-    sb.from('jarvis_memoire').select('id,contenu').order('id')]);
-  const T=$('tasks'),M=$('mem');T.textContent='';M.textContent='';
-  if(t.error||m.error){empty(T,'Chargement impossible.');empty(M,'Chargement impossible.');return}
-  for(const x of t.data)row(T,x.titre,x.echeance?new Date(x.echeance).toLocaleString('fr-FR',{dateStyle:'medium',timeStyle:'short'}):'','Fait',()=>sb.from('jarvis_taches').update({fait:true}).eq('id',x.id));
-  for(const x of m.data)row(M,x.contenu,'','Oublier',()=>sb.from('jarvis_memoire').delete().eq('id',x.id));
-  if(!t.data.length)empty(T,'Aucune tâche. Dites par exemple « ajoute : appeler le dentiste ».');
-  if(!m.data.length)empty(M,'Rien pour le moment.');
+  const u=user,lus=await Promise.all(RUBRIQUES.map(r=>r.lire()));
+  if(user!==u)return;
+  RUBRIQUES.forEach((r,i)=>{
+    const L=$(r.id),{data,error}=lus[i];L.textContent='';
+    if(error){empty(L,'Chargement impossible.');return}
+    for(const x of data){
+      const [texte,detail]=r.ligne(x);
+      row(L,texte,detail,r.bouton,r.agir?()=>r.agir(x):()=>r.sur&&!confirm('Supprimer « '+texte+' » ?')?null:sb.from(r.table).delete().eq('id',x.id));
+    }
+    if(!data.length)empty(L,r.vide);
+  });
+}
+
+// ---- Minuteurs -----------------------------------------------------------
+let minuteurs=[],tic=null;
+function sonner(){
+  if(!audio)return;
+  const t=audio.currentTime;
+  for(let i=0;i<6;i++){
+    const o=audio.createOscillator(),g=audio.createGain(),d=t+i*.45;
+    o.frequency.value=i%2?880:660;g.gain.setValueAtTime(.3,d);g.gain.exponentialRampToValueAtTime(.001,d+.4);
+    o.connect(g);g.connect(audio.destination);o.start(d);o.stop(d+.42);
+  }
+}
+function lancer(secondes,nom){
+  unlock();
+  const li=document.createElement('li'),s=document.createElement('span'),b=document.createElement('button');
+  const m={fin:Date.now()+secondes*1000,nom,li,s};
+  b.type='button';b.className='btn';b.textContent='Arrêter';b.setAttribute('aria-label','Arrêter le minuteur : '+nom);
+  b.onclick=()=>{li.remove();minuteurs=minuteurs.filter(x=>x!==m)};
+  li.append(s,b);$('timers').append(li);minuteurs.push(m);
+  if(!tic)tic=setInterval(battre,250);
+  battre();
+}
+function battre(){
+  for(const m of [...minuteurs]){
+    const r=Math.ceil((m.fin-Date.now())/1000);
+    if(r>0){
+      const h=Math.floor(r/3600),mn=Math.floor(r/60)%60,p=n=>String(n).padStart(2,'0');
+      m.s.textContent=m.nom+' : '+(h?h+':'+p(mn):mn)+':'+p(r%60);continue;
+    }
+    minuteurs=minuteurs.filter(x=>x!==m);m.li.remove();sonner();
+    bubble('done','⏰ Minuteur terminé : '+m.nom);
+    if(voice&&!speech&&!busy&&!reco)setTimeout(()=>{if(!speech&&!busy&&!reco)say('Le minuteur est terminé : '+m.nom+'.')},2800);
+  }
+  if(!minuteurs.length){clearInterval(tic);tic=null}
+}
+
+// ---- Notifications -------------------------------------------------------
+const canPush='serviceWorker' in navigator&&'PushManager' in window&&'Notification' in window;
+const abonnement=async()=>{const r=await navigator.serviceWorker.getRegistration();return r?r.pushManager.getSubscription():null};
+async function etatNotif(){
+  const info=$('notif-info'),b=$('notif');
+  if(!canPush){
+    b.hidden=true;
+    info.textContent=/iPhone|iPad/.test(navigator.userAgent)?'Sur iPhone, ajoutez d’abord Skadi à l’écran d’accueil (Partager, puis « Sur l’écran d’accueil »), et ouvrez-la depuis son icône.':'Ce navigateur ne permet pas les notifications.';
+    return;
+  }
+  const s=await abonnement().catch(()=>null);
+  b.dataset.on=s?'1':'';b.textContent=s?'Désactiver les notifications':'Activer les notifications';
+  info.textContent=s?'Vos rappels arrivent sur cet appareil, même page fermée.':'Nécessaires pour recevoir vos rappels sur cet appareil.';
+}
+async function desabonner(){
+  const s=await abonnement();if(!s)return;
+  await sb.from('skadi_appareils').delete().eq('endpoint',s.endpoint);await s.unsubscribe();
+}
+async function abonner(){
+  if(await Notification.requestPermission()!=='granted')throw new Error('Autorisez les notifications pour ce site dans les réglages du navigateur.');
+  await navigator.serviceWorker.register('sw.js');
+  const reg=await navigator.serviceWorker.ready,res=await fetch(SB_URL+'/functions/v1/skadi-rappels');
+  if(!res.ok)throw new Error('Le service de notifications ne répond pas.');
+  const {cle}=await res.json(),brut=atob(cle.replace(/-/g,'+').replace(/_/g,'/'));
+  const s=await reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:Uint8Array.from(brut,c=>c.charCodeAt(0))});
+  const {endpoint,keys}=s.toJSON(),{error}=await sb.from('skadi_appareils').upsert({endpoint,p256dh:keys.p256dh,auth:keys.auth});
+  if(error){await s.unsubscribe();throw new Error('Cet appareil n’a pas pu être enregistré.')}
 }
 
 async function show(u){
   user=u;
   $('login').hidden=!!u;
-  for(const id of ['log','ask','toggle'])$(id).hidden=!u;
+  for(const id of ['log','ask','toggle','quick'])$(id).hidden=!u;
   $('voice').hidden=!u||!(canSpeak||window.AudioContext);$('mic').hidden=!Reco;$('orb').classList.toggle('tap',!!u&&!!Reco);
   setMode();
   $('log').textContent='';
-  if(!u){$('panel').hidden=true;$('toggle').setAttribute('aria-expanded','false');return}
+  if(!u){for(const m of minuteurs)m.li.remove();minuteurs=[];$('panel').hidden=true;$('toggle').setAttribute('aria-expanded','false');return}
   const {data,error}=await sb.from('jarvis_messages').select('role,contenu').order('id',{ascending:false}).limit(50);
   if(user!==u)return;
   if(error)bubble('err','L’historique n’a pas pu être chargé.');
   else if(!data.length)bubble('bot','Bonjour. Que puis-je faire pour vous ?');
   else for(const m of data.reverse())bubble(m.role==='user'?'user':'bot',m.contenu);
-  loadPanel();
+  loadPanel();etatNotif();
 }
 
 $('login').onsubmit=async e=>{
@@ -419,7 +521,15 @@ $('clear').onclick=async()=>{
   const {error}=await sb.from('jarvis_messages').delete().eq('user_id',user.id);
   if(error)bubble('err','La conversation n’a pas pu être effacée.');else $('log').textContent='';
 };
-$('logout').onclick=()=>{hush();sb.auth.signOut()};
+// Se déconnecter arrête aussi les notifications de ce compte sur l'appareil.
+$('logout').onclick=async()=>{hush();if(canPush)await desabonner().catch(()=>{});sb.auth.signOut()};
+$('notif').onclick=async()=>{
+  const b=$('notif');b.disabled=true;
+  try{await(b.dataset.on?desabonner():abonner());await etatNotif()}
+  catch(e){$('notif-info').textContent='Échec : '+e.message}
+  b.disabled=false;
+};
+for(const b of document.querySelectorAll('#quick .btn'))b.onclick=()=>send(b.textContent);
 $('mic').onclick=()=>{
   if(reco){reco.stop();return}
   hush();if(voice)unlock();
