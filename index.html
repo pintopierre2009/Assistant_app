@@ -58,9 +58,9 @@ textarea{resize:none;field-sizing:content;max-height:160px}
 <section id="panel" aria-label="Tâches, mémoire et réglages" hidden>
 <h2>À faire</h2><ul id="tasks"></ul>
 <h2>Ce que Skadi retient</h2><ul id="mem"></ul>
-<div id="voices" hidden><h2><label for="pick">Voix de Skadi</label></h2>
+<div><h2><label for="pick">Voix de Skadi</label></h2>
 <select id="pick"></select>
-<p class="muted">Les voix viennent de votre appareil. Choisissez-en une pour l’écouter.</p></div>
+<p class="muted">Choisissez une voix pour l’écouter. Les voix Google Cloud reçoivent le texte des réponses lues.</p></div>
 <button type="button" class="btn" id="clear">Effacer la conversation</button>
 <button type="button" class="btn" id="logout">Se déconnecter</button>
 </section>
@@ -79,7 +79,7 @@ const $=id=>document.getElementById(id);
 const Reco=window.SpeechRecognition||window.webkitSpeechRecognition;
 const canSpeak='speechSynthesis' in window;
 let user=null,busy=false,reco=null,voice=false,speech=null;
-try{voice=canSpeak&&localStorage.getItem('jarvis-voix')==='1'}catch(e){}
+try{voice=localStorage.getItem('jarvis-voix')==='1'}catch(e){}
 
 // ---- Sphère animée -------------------------------------------------------
 const MODES={
@@ -104,7 +104,7 @@ const orb=(()=>{
   }
   // Volume entre 0 et 1 : micro mesuré si possible, sinon rythme des mots.
   function target(){
-    if(mode==='ecoute'&&meter)return meter();
+    if((mode==='ecoute'||mode==='parole')&&meter)return meter();
     if(mode==='ecoute')return Math.max(hit,voiced?.35+.25*Math.sin(t*9)*Math.sin(t*5.3):0);
     if(mode==='parole')return Math.max(hit,.3+.22*Math.sin(t*8.1)*Math.sin(t*3.7));
     return 0;
@@ -160,7 +160,7 @@ const orb=(()=>{
   };
 })();
 function setMode(){
-  const m=reco?'ecoute':busy?'reflexion':speech?'parole':'repos';
+  const m=reco?'ecoute':busy||(speech&&speech.loading)?'reflexion':speech?'parole':'repos';
   if($('app').dataset.mode===m)return;
   $('app').dataset.mode=m;orb.mode(m);
   $('state').textContent=MODES[m].label;
@@ -170,6 +170,10 @@ function setMode(){
 // suit alors les mots reconnus. Sur ordinateur, elle suit le volume réel.
 const mobile=/Android|iPhone|iPad/.test(navigator.userAgent)||(/Mac/.test(navigator.userAgent)&&navigator.maxTouchPoints>1);
 let meterStop=null;
+function volume(an,gain){
+  const buf=new Float32Array(an.fftSize);
+  return ()=>{an.getFloatTimeDomainData(buf);let q=0;for(const v of buf)q+=v*v;return Math.min(1,Math.sqrt(q/buf.length)*gain)};
+}
 async function startMeter(){
   if(mobile||!navigator.mediaDevices||!window.AudioContext)return;
   const mine=reco;let stream;
@@ -178,8 +182,7 @@ async function startMeter(){
   if(reco!==mine){free();return}
   const ac=new AudioContext(),an=ac.createAnalyser();an.fftSize=512;
   ac.createMediaStreamSource(stream).connect(an);
-  const buf=new Float32Array(an.fftSize);
-  orb.meter(()=>{an.getFloatTimeDomainData(buf);let q=0;for(const v of buf)q+=v*v;return Math.min(1,Math.sqrt(q/buf.length)*7)});
+  orb.meter(volume(an,7));
   meterStop=()=>{orb.meter(null);free();ac.close()};
 }
 function stopMeter(){if(meterStop)meterStop();meterStop=null}
@@ -210,14 +213,24 @@ function rank(v){
   return p;
 }
 function voices(){return canSpeak?speechSynthesis.getVoices().filter(v=>/^fr/i.test(v.lang)).sort((a,b)=>rank(b)-rank(a)):[]}
-function chosen(){
-  let id='';try{id=localStorage.getItem('jarvis-voix-nom')||''}catch(e){}
-  const all=voices();return all.find(v=>v.voiceURI===id)||all[0]||null;
+// « g: » désigne une voix Google Cloud, « a: » une voix de l'appareil.
+const CLOUD=[['Aoede','féminine, chaleureuse'],['Kore','féminine, posée'],['Leda','féminine, jeune'],['Zephyr','féminine, vive'],
+  ['Charon','masculine, grave'],['Orus','masculine, ferme'],['Puck','masculine, enjouée'],['Fenrir','masculine, énergique']];
+function choice(){
+  let id='';try{id=localStorage.getItem('skadi-voix')||''}catch(e){}
+  if(id.startsWith('a:')&&voices().some(v=>'a:'+v.voiceURI===id))return id;
+  return CLOUD.some(c=>'g:'+c[0]===id)?id:'g:'+CLOUD[0][0];
 }
+function deviceVoice(){const id=choice(),all=voices();return all.find(v=>'a:'+v.voiceURI===id)||all[0]||null}
 function fillVoices(){
-  const all=voices(),now=chosen(),P=$('pick');
-  $('voices').hidden=!all.length;P.textContent='';
-  for(const v of all){const o=document.createElement('option');o.value=v.voiceURI;o.textContent=v.name;o.selected=v===now;P.append(o)}
+  const P=$('pick'),now=choice();P.textContent='';
+  const group=(label,list)=>{
+    if(!list.length)return;
+    const g=document.createElement('optgroup');g.label=label;P.append(g);
+    for(const [id,name] of list){const o=document.createElement('option');o.value=id;o.textContent=name;o.selected=id===now;g.append(o)}
+  };
+  group('Google Cloud (naturelles)',CLOUD.map(([n,d])=>['g:'+n,n+' ('+d+')']));
+  group('Voix de cet appareil',voices().map(v=>['a:'+v.voiceURI,v.name]));
 }
 // Phrase par phrase : l'intonation retombe naturellement et les longs textes
 // ne sont plus coupés par certains navigateurs.
@@ -228,27 +241,85 @@ function phrases(text){
       const k=out.length-1;if(k>=0&&/[.!?…]$/.test(out[k])&&/^\S/.test(x))out[k]+=x;else out.push(x);return out;
     },[]).map(x=>x.trim()).filter(x=>/[\p{L}\p{N}]/u.test(x));
 }
-function say(text){
-  speechSynthesis.cancel();
-  const v=chosen(),list=phrases(text).map(x=>new SpeechSynthesisUtterance(x));
-  list.forEach((u,i)=>{
+function sayDevice(list){
+  if(!canSpeak||!list.length)return;
+  const v=deviceVoice(),job={stop(){speechSynthesis.cancel()}};
+  job.list=list.map((x,i)=>{
+    const u=new SpeechSynthesisUtterance(x);
     u.lang=v?v.lang:'fr-FR';if(v)u.voice=v;
-    // La liste est gardée dans « speech » : sans référence, certains
-    // navigateurs n'émettent pas « end ».
-    u.onstart=()=>{speech=list;orb.word();setMode()};
+    u.onstart=()=>{orb.word();setMode()};
     u.onboundary=()=>orb.word();
-    u.onend=()=>{if(speech===list&&i===list.length-1){speech=null;setMode()}};
-    u.onerror=()=>{if(speech===list){speech=null;setMode()}};
-    speechSynthesis.speak(u);
+    u.onend=()=>{if(i===list.length-1)finish(job)};
+    u.onerror=()=>finish(job);
+    return u;
   });
+  // « speech » garde les phrases : sans référence, certains navigateurs
+  // n'émettent pas « end ».
+  speech=job;job.list.forEach(u=>speechSynthesis.speak(u));setMode();
 }
-function hush(){speech=null;if(canSpeak)speechSynthesis.cancel();setMode()}
+function finish(job){if(speech===job){speech=null;orb.meter(null);setMode()}}
+// Le lecteur audio doit être ouvert pendant un geste (toucher, clic, touche).
+let audio=null;
+function unlock(){
+  if(!window.AudioContext)return;
+  if(!audio)audio=new AudioContext();
+  if(audio.state!=='running')audio.resume().catch(()=>{});
+}
+async function fetchVoice(texte,voix){
+  const {data,error}=await sb.functions.invoke('skadi-voix',{body:{texte,voix}});
+  if(error){let m='';try{m=(await error.context.json()).error}catch(e){}throw new Error(m||'La voix en ligne est injoignable.')}
+  const raw=atob(data.audio),bytes=new Uint8Array(raw.length);
+  for(let i=0;i<raw.length;i++)bytes[i]=raw.charCodeAt(i);
+  return audio.decodeAudioData(bytes.buffer);
+}
+// Première phrase seule pour démarrer vite, puis des groupes plus longs dont
+// le suivant est préparé pendant la lecture.
+function batches(list){
+  const out=[];
+  for(const x of list.flatMap(p=>p.match(/[^]{1,1200}(?=\s|$)|[^]{1,1200}/g).map(y=>y.trim()).filter(Boolean))){
+    const k=out.length-1;
+    if(k>0&&out[k].length+x.length<500)out[k]+=' '+x;else out.push(x);
+  }
+  return out;
+}
+async function sayCloud(list,voix,test){
+  const parts=batches(list),job={loading:true,src:null,stop(){if(job.src)job.src.stop()}};
+  let i=0;speech=job;setMode();
+  const get=k=>{const p=fetchVoice(parts[k],voix);p.catch(()=>{});return p};
+  try{
+    let next=get(0);
+    for(;i<parts.length;i++){
+      const buffer=await next;if(speech!==job)return;
+      if(i+1<parts.length)next=get(i+1);
+      if(audio.state!=='running')await Promise.race([audio.resume(),new Promise(ok=>setTimeout(ok,500))]);
+      if(audio.state!=='running')throw new Error('Touchez la sphère ou un bouton pour autoriser le son.');
+      if(speech!==job)return;
+      const src=audio.createBufferSource(),an=audio.createAnalyser();
+      an.fftSize=512;src.buffer=buffer;src.connect(an);an.connect(audio.destination);
+      job.src=src;job.loading=false;setMode();orb.meter(volume(an,4));orb.word();
+      await new Promise(ok=>{src.onended=ok;src.start()});
+      if(speech!==job)return;
+    }
+    finish(job);
+  }catch(e){
+    if(speech!==job)return;
+    finish(job);
+    // Un essai de voix montre l'erreur ; une réponse continue avec l'appareil.
+    if(test)bubble('err',e.message);else sayDevice(parts.slice(i).flatMap(phrases));
+  }
+}
+function say(text,test){
+  hush();
+  const list=phrases(text),id=choice();if(!list.length)return;
+  if(id.startsWith('g:')&&audio)sayCloud(list,id.slice(2),test);else sayDevice(list);
+}
+function hush(){const job=speech;speech=null;orb.meter(null);if(job)job.stop();setMode()}
 function setBusy(b){busy=b;setMode();$('send').disabled=b;$('mic').disabled=b}
 
 async function send(text){
   text=text.trim();if(!text||busy)return;
-  // iOS n'autorise la voix qu'après un geste : une phrase vide l'active ici.
-  if(voice){speechSynthesis.cancel();speechSynthesis.speak(new SpeechSynthesisUtterance(''))}
+  // iOS n'autorise le son qu'après un geste : une phrase vide l'active ici.
+  if(voice){hush();unlock();if(canSpeak)speechSynthesis.speak(new SpeechSynthesisUtterance(''))}
   setBusy(true);bubble('user',text);$('text').value='';
   let out;
   try{
@@ -289,7 +360,7 @@ async function show(u){
   user=u;
   $('login').hidden=!!u;
   for(const id of ['log','ask','toggle'])$(id).hidden=!u;
-  $('voice').hidden=!u||!canSpeak;$('mic').hidden=!Reco;$('orb').classList.toggle('tap',!!u&&!!Reco);
+  $('voice').hidden=!u||!(canSpeak||window.AudioContext);$('mic').hidden=!Reco;$('orb').classList.toggle('tap',!!u&&!!Reco);
   setMode();
   $('log').textContent='';
   if(!u){$('panel').hidden=true;$('toggle').setAttribute('aria-expanded','false');return}
@@ -311,7 +382,7 @@ $('ask').onsubmit=e=>{e.preventDefault();send($('text').value)};
 $('text').onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();send($('text').value)}};
 $('toggle').onclick=()=>{const p=$('panel');p.hidden=!p.hidden;$('toggle').setAttribute('aria-expanded',String(!p.hidden))};
 $('voice').setAttribute('aria-pressed',String(voice));
-$('voice').onclick=()=>{voice=!voice;$('voice').setAttribute('aria-pressed',String(voice));if(!voice)hush();try{localStorage.setItem('jarvis-voix',voice?'1':'0')}catch(e){}};
+$('voice').onclick=()=>{voice=!voice;if(voice)unlock();$('voice').setAttribute('aria-pressed',String(voice));if(!voice)hush();try{localStorage.setItem('jarvis-voix',voice?'1':'0')}catch(e){}};
 $('clear').onclick=async()=>{
   if(!confirm('Effacer toute la conversation ? Les tâches et la mémoire sont conservées.'))return;
   const {error}=await sb.from('jarvis_messages').delete().eq('user_id',user.id);
@@ -320,7 +391,7 @@ $('clear').onclick=async()=>{
 $('logout').onclick=()=>{hush();sb.auth.signOut()};
 $('mic').onclick=()=>{
   if(reco){reco.stop();return}
-  hush();
+  hush();if(voice)unlock();
   let heard='';reco=new Reco();reco.lang='fr-FR';reco.interimResults=true;
   reco.onspeechstart=()=>orb.talking(true);reco.onspeechend=()=>orb.talking(false);
   reco.onresult=e=>{heard=Array.from(e.results,r=>r[0].transcript).join('');$('text').value=heard;orb.word()};
@@ -329,8 +400,8 @@ $('mic').onclick=()=>{
   reco.start();startMeter();setMode();$('mic').setAttribute('aria-pressed','true');$('mic').textContent='J’écoute';
 };
 
-$('pick').onchange=()=>{try{localStorage.setItem('jarvis-voix-nom',$('pick').value)}catch(e){}say('Bonjour, je suis Skadi. Voici ma voix.')};
-if(canSpeak){fillVoices();speechSynthesis.addEventListener('voiceschanged',fillVoices)}
+$('pick').onchange=()=>{try{localStorage.setItem('skadi-voix',$('pick').value)}catch(e){}unlock();say('Bonjour, je suis Skadi. Voici ma voix.',true)};
+fillVoices();if(canSpeak)speechSynthesis.addEventListener('voiceschanged',fillVoices);
 // Toucher la sphère : la faire taire, ou lui parler.
 $('orb').onclick=()=>{if(speech)hush();else if(user&&Reco&&!busy)$('mic').click()};
 
