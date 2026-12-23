@@ -21,8 +21,8 @@ export default [
     },
   },
   {
-    files: ["voix-worker.js"],
-    languageOptions: { sourceType: "script", globals: { ...globals.worker } },
+    files: ["voix-worker.js", "sw.js"],
+    languageOptions: { sourceType: "script", globals: { ...globals.worker, ...globals.serviceworker } },
   },
   {
     files: ["tests/**/*.mjs"],
