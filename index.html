@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>Skadi</title>
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
 <meta name="robots" content="noindex">
 <meta name="theme-color" content="#0B1218">
 <link rel="manifest" href="manifest.webmanifest">
@@ -11,15 +11,17 @@
 <style>
 :root{color-scheme:dark;--bg:#0B1218;--surface:#14202A;--ink:#E6EEF3;--muted:#93A6B3;--line:#263643;--accent:#5CC8E8;--accent-ink:#06202A;--warn:#F2A48F}
 *{box-sizing:border-box}[hidden]{display:none!important}
-body{margin:0;height:100dvh;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,sans-serif}
-button,input,textarea{font:inherit;color:inherit}
+body{margin:0;height:100dvh;background:radial-gradient(120% 60% at 50% 0,#13222E,var(--bg) 70%) var(--bg);color:var(--ink);font:16px/1.5 system-ui,sans-serif}
+button,input,textarea,select{font:inherit;color:inherit}
 :focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 main{height:100%;max-width:760px;margin:0 auto;display:flex;flex-direction:column;padding:max(12px,env(safe-area-inset-top)) 16px max(12px,env(safe-area-inset-bottom))}
 header{display:flex;align-items:center;gap:10px;padding-bottom:12px}
 h1{font-size:1.25rem;margin:0;margin-right:auto}h2{font-size:1rem;margin:0 0 8px}
-.orb{width:26px;height:26px;border-radius:50%;border:3px dashed var(--accent);background:radial-gradient(circle,var(--accent) 38%,transparent 42%)}
-.busy .orb{animation:spin 2.4s linear infinite}@keyframes spin{to{transform:rotate(1turn)}}
-@media(prefers-reduced-motion:reduce){.busy .orb{animation:none;opacity:.6}}
+#stage{position:relative;flex:none;height:clamp(130px,36dvh,360px);margin-bottom:8px}
+#orb{position:absolute;inset:0;width:100%;height:100%;touch-action:manipulation}
+#orb.tap{cursor:pointer}
+#state{position:absolute;left:0;right:0;bottom:0;margin:0;text-align:center;color:var(--mode,var(--muted));transition:color .5s}
+@media(max-height:520px){#stage{height:96px}#state{font-size:.85rem}}
 .btn{background:var(--surface);border:1px solid var(--line);border-radius:10px;min-height:44px;padding:8px 14px;cursor:pointer}
 .btn[aria-pressed=true],.primary{background:var(--accent);border-color:var(--accent);color:var(--accent-ink);font-weight:600}
 .btn:disabled{opacity:.5;cursor:default}
@@ -28,8 +30,8 @@ h1{font-size:1.25rem;margin:0;margin-right:auto}h2{font-size:1rem;margin:0 0 8px
 .msg.user{align-self:flex-end;background:var(--surface);border-radius:14px;padding:10px 14px}
 .msg a{color:var(--accent)}.done{color:var(--muted);font-size:.9rem}.err{color:var(--warn)}
 #ask{display:flex;gap:8px;align-items:flex-end}
-textarea,input{width:100%;background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:10px 12px;min-height:44px}
-textarea{resize:none;max-height:160px}
+textarea,input,select{width:100%;background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:10px 12px;min-height:44px}
+textarea{resize:none;field-sizing:content;max-height:160px}
 #panel{border-bottom:1px solid var(--line);margin-bottom:12px;padding-bottom:12px;max-height:50%;overflow-y:auto}
 #panel ul{list-style:none;margin:0 0 16px;padding:0}
 #panel li{display:flex;align-items:center;gap:10px;padding:4px 0}#panel li span{flex:1;overflow-wrap:anywhere}
@@ -41,11 +43,11 @@ textarea{resize:none;max-height:160px}
 <body>
 <main id="app">
 <header>
-<span class="orb" aria-hidden="true"></span>
 <h1>Skadi</h1>
 <button type="button" class="btn" id="voice" aria-pressed="false" hidden>Voix</button>
-<button type="button" class="btn" id="toggle" aria-expanded="false" aria-controls="panel" hidden>Tâches</button>
+<button type="button" class="btn" id="toggle" aria-expanded="false" aria-controls="panel" hidden>Menu</button>
 </header>
+<div id="stage"><canvas id="orb" aria-hidden="true"></canvas><p id="state" role="status">Bonjour</p></div>
 <form id="login" hidden>
 <p class="muted">Utilisez votre compte Menu_app.</p>
 <div><label for="email">Adresse e-mail</label><input id="email" type="email" autocomplete="username" required></div>
@@ -53,16 +55,19 @@ textarea{resize:none;max-height:160px}
 <button type="submit" class="btn primary">Se connecter</button>
 <p class="err" id="login-err" role="alert"></p>
 </form>
-<section id="panel" aria-label="Tâches et mémoire" hidden>
+<section id="panel" aria-label="Tâches, mémoire et réglages" hidden>
 <h2>À faire</h2><ul id="tasks"></ul>
 <h2>Ce que Skadi retient</h2><ul id="mem"></ul>
+<div id="voices" hidden><h2><label for="pick">Voix de Skadi</label></h2>
+<select id="pick"></select>
+<p class="muted">Les voix viennent de votre appareil. Choisissez-en une pour l’écouter.</p></div>
 <button type="button" class="btn" id="clear">Effacer la conversation</button>
 <button type="button" class="btn" id="logout">Se déconnecter</button>
 </section>
 <div id="log" role="log" aria-label="Conversation" hidden></div>
 <form id="ask" hidden>
 <button type="button" class="btn" id="mic" aria-pressed="false" hidden>Parler</button>
-<textarea id="text" rows="1" maxlength="8000" aria-label="Votre message" placeholder="Demandez quelque chose"></textarea>
+<textarea id="text" rows="1" maxlength="8000" aria-label="Votre message" placeholder="Votre message"></textarea>
 <button type="submit" class="btn primary" id="send">Envoyer</button>
 </form>
 </main>
@@ -73,8 +78,111 @@ const sb=window.supabase?window.supabase.createClient(SB_URL,SB_KEY):null;
 const $=id=>document.getElementById(id);
 const Reco=window.SpeechRecognition||window.webkitSpeechRecognition;
 const canSpeak='speechSynthesis' in window;
-let user=null,busy=false,reco=null,voice=false;
+let user=null,busy=false,reco=null,voice=false,speech=null;
 try{voice=canSpeak&&localStorage.getItem('jarvis-voix')==='1'}catch(e){}
+
+// ---- Sphère animée -------------------------------------------------------
+const MODES={
+  repos:{label:'À votre service',color:[122,176,208],spin:.12,wave:.05,ring:0},
+  ecoute:{label:'Je vous écoute',color:[111,242,192],spin:.2,wave:.07,ring:0},
+  reflexion:{label:'Je réfléchis…',color:[183,156,255],spin:1.5,wave:.03,ring:1},
+  parole:{label:'Je vous réponds',color:[143,228,255],spin:.3,wave:.08,ring:0},
+};
+const orb=(()=>{
+  const cv=$('orb'),cx=cv.getContext('2d'),still=matchMedia('(prefers-reduced-motion: reduce)');
+  const N=760,pts=[];
+  // Chaque point a une place sur la sphère et une autre sur l'un des trois anneaux.
+  for(let i=0;i<N;i++){
+    const y=1-2*(i+.5)/N,r=Math.sqrt(1-y*y),a=i*2.399963;
+    pts.push({x:Math.cos(a)*r,y,z:Math.sin(a)*r,k:i%3,b:i/N*Math.PI*2*7});
+  }
+  const cur={c:[122,176,208],spin:.12,wave:.05,ring:0,level:0};
+  let mode='repos',w=0,h=0,angle=0,t=0,last=0,hit=0,voiced=false,meter=null,ripples=[];
+  function size(){
+    const d=Math.min(devicePixelRatio||1,2);w=cv.clientWidth;h=cv.clientHeight;
+    cv.width=Math.round(w*d);cv.height=Math.round(h*d);cx.setTransform(d,0,0,d,0,0);
+  }
+  // Volume entre 0 et 1 : micro mesuré si possible, sinon rythme des mots.
+  function target(){
+    if(mode==='ecoute'&&meter)return meter();
+    if(mode==='ecoute')return Math.max(hit,voiced?.35+.25*Math.sin(t*9)*Math.sin(t*5.3):0);
+    if(mode==='parole')return Math.max(hit,.3+.22*Math.sin(t*8.1)*Math.sin(t*3.7));
+    return 0;
+  }
+  function frame(now){
+    requestAnimationFrame(frame);
+    const dt=Math.min((now-last)/1000,.05);last=now;
+    if(!w||!h)return;
+    const m=MODES[mode],ease=1-Math.exp(-dt*4),calm=still.matches;
+    if(!calm)t+=dt;
+    hit*=Math.exp(-dt*5);
+    for(let i=0;i<3;i++)cur.c[i]+=(m.color[i]-cur.c[i])*ease;
+    for(const k of ['spin','wave','ring'])cur[k]+=(m[k]-cur[k])*ease;
+    cur.level+=((calm?0:target())-cur.level)*(1-Math.exp(-dt*14));
+    if(!calm)angle+=dt*(cur.spin+cur.level*.6);
+    const L=cur.level,R=Math.min(w,h)*.31*(1+L*.16+(calm?0:Math.sin(t*1.1)*.015)),X=w/2,Y=h*.46;
+    const rgb=cur.c.map(Math.round).join(',');
+    cx.clearRect(0,0,w,h);
+    cx.globalCompositeOperation='lighter';
+    const g=cx.createRadialGradient(X,Y,0,X,Y,Math.min(R*1.7,Y));
+    g.addColorStop(0,`rgba(${rgb},${.2+L*.25})`);g.addColorStop(1,`rgba(${rgb},0)`);
+    cx.fillStyle=g;cx.fillRect(0,0,w,h);
+    // Ondes : une par mot prononcé ou reconnu.
+    cx.lineWidth=1.2;
+    ripples=ripples.filter(q=>(q.age+=dt)<1.4);
+    for(const q of ripples){
+      cx.strokeStyle=`rgba(${rgb},${.4*(1-q.age/1.4)})`;
+      cx.beginPath();cx.arc(X,Y,R*(1.05+q.age*.75),0,7);cx.stroke();
+    }
+    cx.fillStyle=`rgb(${rgb})`;
+    const sa=Math.sin(angle),ca=Math.cos(angle),amp=cur.wave+L*.34;
+    for(const p of pts){
+      const n=Math.sin(p.x*3.1+t*1.7)*Math.sin(p.y*4.2-t*1.3)+Math.sin(p.z*5+t*2.3)*.5;
+      const d=1+amp*n;
+      let x=(p.x*ca+p.z*sa)*d,y=p.y*d,z=(p.z*ca-p.x*sa)*d;
+      if(cur.ring>.01){
+        const a=p.b+angle*(p.k===1?-1:1)*(1+p.k*.25),q=1.02+p.k*.13,tilt=.5+p.k*1.05+t*.25;
+        const u=Math.cos(a)*q,v=Math.sin(a)*q,f=cur.ring;
+        x+=(u-x)*f;y+=(v*Math.sin(tilt)-y)*f;z+=(v*Math.cos(tilt)-z)*f;
+      }
+      const s=2.6/(2.6-z*.8),o=Math.max(.8,1.7*s);
+      cx.globalAlpha=Math.min(1,.2+.6*(z+1)/2+L*.3);
+      cx.fillRect(X+x*R*s-o/2,Y+y*R*s-o/2,o,o);
+    }
+    cx.globalAlpha=1;
+  }
+  new ResizeObserver(size).observe(cv);size();requestAnimationFrame(frame);
+  return {
+    mode(x){mode=x;voiced=false;if(x!=='parole'&&x!=='ecoute')hit=0},
+    word(){hit=1;if(!still.matches&&ripples.length<6)ripples.push({age:0})},
+    talking(b){voiced=b},
+    meter(f){meter=f},
+  };
+})();
+function setMode(){
+  const m=reco?'ecoute':busy?'reflexion':speech?'parole':'repos';
+  if($('app').dataset.mode===m)return;
+  $('app').dataset.mode=m;orb.mode(m);
+  $('state').textContent=MODES[m].label;
+  $('app').style.setProperty('--mode',`rgb(${MODES[m].color})`);
+}
+// Sur mobile, mesurer le micro empêcherait la dictée de l'utiliser : la sphère
+// suit alors les mots reconnus. Sur ordinateur, elle suit le volume réel.
+const mobile=/Android|iPhone|iPad/.test(navigator.userAgent)||(/Mac/.test(navigator.userAgent)&&navigator.maxTouchPoints>1);
+let meterStop=null;
+async function startMeter(){
+  if(mobile||!navigator.mediaDevices||!window.AudioContext)return;
+  const mine=reco;let stream;
+  try{stream=await navigator.mediaDevices.getUserMedia({audio:true})}catch(e){return}
+  const free=()=>stream.getTracks().forEach(x=>x.stop());
+  if(reco!==mine){free();return}
+  const ac=new AudioContext(),an=ac.createAnalyser();an.fftSize=512;
+  ac.createMediaStreamSource(stream).connect(an);
+  const buf=new Float32Array(an.fftSize);
+  orb.meter(()=>{an.getFloatTimeDomainData(buf);let q=0;for(const v of buf)q+=v*v;return Math.min(1,Math.sqrt(q/buf.length)*7)});
+  meterStop=()=>{orb.meter(null);free();ac.close()};
+}
+function stopMeter(){if(meterStop)meterStop();meterStop=null}
 
 // Texte brut uniquement ; seules les adresses http(s) deviennent des liens.
 function bubble(cls,text){
@@ -86,33 +194,73 @@ function bubble(cls,text){
   }
   $('log').append(d);$('log').scrollTop=$('log').scrollHeight;return d;
 }
-function say(text){
-  if(!voice)return;
-  speechSynthesis.cancel();
-  const u=new SpeechSynthesisUtterance(text.replace(/https?:\/\/\S+/g,''));
-  u.lang='fr-FR';const v=speechSynthesis.getVoices().find(x=>x.lang.startsWith('fr'));if(v)u.voice=v;
-  speechSynthesis.speak(u);
+// ---- Voix ----------------------------------------------------------------
+// Les voix récentes portent en général l'un de ces mots dans leur nom ; les
+// voix « compactes » ou de démonstration sont les plus robotiques.
+function rank(v){
+  const n=v.name+' '+v.voiceURI;let p=0;
+  if(/natural|neural/i.test(n))p+=6;
+  if(/premium/i.test(n))p+=5;
+  if(/enhanced|améliorée|siri/i.test(n))p+=4;
+  if(/google/i.test(n))p+=3;
+  if(/multilingual/i.test(n))p+=1;
+  if(/^fr[-_]FR/i.test(v.lang))p+=1;
+  if(!v.localService)p+=1;
+  if(/compact|espeak|eloquence|\b(Eddy|Flo|Grandma|Grandpa|Reed|Rocko|Sandy|Shelley)\b/i.test(n))p-=6;
+  return p;
 }
-function setBusy(b){busy=b;$('app').classList.toggle('busy',b);$('send').disabled=b;$('mic').disabled=b}
+function voices(){return canSpeak?speechSynthesis.getVoices().filter(v=>/^fr/i.test(v.lang)).sort((a,b)=>rank(b)-rank(a)):[]}
+function chosen(){
+  let id='';try{id=localStorage.getItem('jarvis-voix-nom')||''}catch(e){}
+  const all=voices();return all.find(v=>v.voiceURI===id)||all[0]||null;
+}
+function fillVoices(){
+  const all=voices(),now=chosen(),P=$('pick');
+  $('voices').hidden=!all.length;P.textContent='';
+  for(const v of all){const o=document.createElement('option');o.value=v.voiceURI;o.textContent=v.name;o.selected=v===now;P.append(o)}
+}
+// Phrase par phrase : l'intonation retombe naturellement et les longs textes
+// ne sont plus coupés par certains navigateurs.
+function phrases(text){
+  return (text.replace(/https?:\/\/\S+/g,'').replace(/[*_#`]/g,'').match(/[^.!?…\n]+(?:[.!?…]+(?!\S)|[.!?…](?=\S)|\n|$)/g)||[])
+    .reduce((out,x)=>{
+      // Un point sans espace (3.5, exemple.fr) ne termine pas une phrase.
+      const k=out.length-1;if(k>=0&&/[.!?…]$/.test(out[k])&&/^\S/.test(x))out[k]+=x;else out.push(x);return out;
+    },[]).map(x=>x.trim()).filter(x=>/[\p{L}\p{N}]/u.test(x));
+}
+function say(text){
+  speechSynthesis.cancel();
+  const v=chosen(),list=phrases(text).map(x=>new SpeechSynthesisUtterance(x));
+  list.forEach((u,i)=>{
+    u.lang=v?v.lang:'fr-FR';if(v)u.voice=v;
+    // La liste est gardée dans « speech » : sans référence, certains
+    // navigateurs n'émettent pas « end ».
+    u.onstart=()=>{speech=list;orb.word();setMode()};
+    u.onboundary=()=>orb.word();
+    u.onend=()=>{if(speech===list&&i===list.length-1){speech=null;setMode()}};
+    u.onerror=()=>{if(speech===list){speech=null;setMode()}};
+    speechSynthesis.speak(u);
+  });
+}
+function hush(){speech=null;if(canSpeak)speechSynthesis.cancel();setMode()}
+function setBusy(b){busy=b;setMode();$('send').disabled=b;$('mic').disabled=b}
 
 async function send(text){
   text=text.trim();if(!text||busy)return;
   // iOS n'autorise la voix qu'après un geste : une phrase vide l'active ici.
   if(voice){speechSynthesis.cancel();speechSynthesis.speak(new SpeechSynthesisUtterance(''))}
   setBusy(true);bubble('user',text);$('text').value='';
-  const wait=bubble('done','Skadi réfléchit…');
   let out;
   try{
     const {data,error}=await sb.functions.invoke('jarvis',{body:{message:text,fuseau:Intl.DateTimeFormat().resolvedOptions().timeZone}});
     out=data;
     if(error){try{out=await error.context.json()}catch(e){}if(!out||!out.error)out={error:'Skadi est injoignable. Vérifiez votre connexion et réessayez.'}}
   }catch(e){out={error:'Skadi est injoignable. Vérifiez votre connexion et réessayez.'}}
-  wait.remove();
   if(out.reponse)bubble('bot',out.reponse);
   for(const a of out.actions||[])bubble('done','✓ '+a);
   if(out.error){bubble('err',out.error);if(!$('text').value)$('text').value=text}
   setBusy(false);
-  if(out.reponse)say(out.reponse);
+  if(out.reponse&&voice)say(out.reponse);
   if((out.actions||[]).length)loadPanel();
 }
 
@@ -141,7 +289,8 @@ async function show(u){
   user=u;
   $('login').hidden=!!u;
   for(const id of ['log','ask','toggle'])$(id).hidden=!u;
-  $('voice').hidden=!u||!canSpeak;$('mic').hidden=!Reco;
+  $('voice').hidden=!u||!canSpeak;$('mic').hidden=!Reco;$('orb').classList.toggle('tap',!!u&&!!Reco);
+  setMode();
   $('log').textContent='';
   if(!u){$('panel').hidden=true;$('toggle').setAttribute('aria-expanded','false');return}
   const {data,error}=await sb.from('jarvis_messages').select('role,contenu').order('id',{ascending:false}).limit(50);
@@ -162,22 +311,28 @@ $('ask').onsubmit=e=>{e.preventDefault();send($('text').value)};
 $('text').onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();send($('text').value)}};
 $('toggle').onclick=()=>{const p=$('panel');p.hidden=!p.hidden;$('toggle').setAttribute('aria-expanded',String(!p.hidden))};
 $('voice').setAttribute('aria-pressed',String(voice));
-$('voice').onclick=()=>{voice=!voice;$('voice').setAttribute('aria-pressed',String(voice));if(!voice)speechSynthesis.cancel();try{localStorage.setItem('jarvis-voix',voice?'1':'0')}catch(e){}};
+$('voice').onclick=()=>{voice=!voice;$('voice').setAttribute('aria-pressed',String(voice));if(!voice)hush();try{localStorage.setItem('jarvis-voix',voice?'1':'0')}catch(e){}};
 $('clear').onclick=async()=>{
   if(!confirm('Effacer toute la conversation ? Les tâches et la mémoire sont conservées.'))return;
   const {error}=await sb.from('jarvis_messages').delete().eq('user_id',user.id);
   if(error)bubble('err','La conversation n’a pas pu être effacée.');else $('log').textContent='';
 };
-$('logout').onclick=()=>sb.auth.signOut();
+$('logout').onclick=()=>{hush();sb.auth.signOut()};
 $('mic').onclick=()=>{
   if(reco){reco.stop();return}
-  if(canSpeak)speechSynthesis.cancel();
+  hush();
   let heard='';reco=new Reco();reco.lang='fr-FR';reco.interimResults=true;
-  reco.onresult=e=>{heard=Array.from(e.results,r=>r[0].transcript).join('');$('text').value=heard};
+  reco.onspeechstart=()=>orb.talking(true);reco.onspeechend=()=>orb.talking(false);
+  reco.onresult=e=>{heard=Array.from(e.results,r=>r[0].transcript).join('');$('text').value=heard;orb.word()};
   reco.onerror=e=>{if(e.error==='not-allowed')bubble('err','Autorisez le micro dans les réglages du navigateur pour parler à Skadi.')};
-  reco.onend=()=>{reco=null;$('mic').setAttribute('aria-pressed','false');$('mic').textContent='Parler';if(heard)send(heard)};
-  reco.start();$('mic').setAttribute('aria-pressed','true');$('mic').textContent='J’écoute';
+  reco.onend=()=>{reco=null;stopMeter();setMode();$('mic').setAttribute('aria-pressed','false');$('mic').textContent='Parler';if(heard)send(heard)};
+  reco.start();startMeter();setMode();$('mic').setAttribute('aria-pressed','true');$('mic').textContent='J’écoute';
 };
+
+$('pick').onchange=()=>{try{localStorage.setItem('jarvis-voix-nom',$('pick').value)}catch(e){}say('Bonjour, je suis Skadi. Voici ma voix.')};
+if(canSpeak){fillVoices();speechSynthesis.addEventListener('voiceschanged',fillVoices)}
+// Toucher la sphère : la faire taire, ou lui parler.
+$('orb').onclick=()=>{if(speech)hush();else if(user&&Reco&&!busy)$('mic').click()};
 
 (async()=>{
   if(!sb){$('log').hidden=false;bubble('err','Skadi n’a pas pu se charger. Vérifiez votre connexion et rechargez la page.');return}

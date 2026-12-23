@@ -1,5 +1,6 @@
 // Test de la page Skadi dans Chromium, sans réseau : connexion, envoi d'un
-// message, affichage des actions, échappement du HTML, tâches et erreurs.
+// message, affichage des actions, échappement du HTML, tâches et erreurs, et
+// états de la sphère animée (repos, écoute, réflexion, parole).
 import { chromium } from "playwright";
 import { pathToFileURL } from "node:url";
 import { resolve } from "node:path";
@@ -31,6 +32,17 @@ function stub() {
     };
     return q;
   };
+  window.SpeechSynthesisUtterance = class { constructor(text) { this.text = text; } };
+  window.__queue = [];
+  // Dictée et synthèse vocale pilotées par le test.
+  window.SpeechRecognition = class { constructor() { window.__reco = this; } start() {} stop() { this.onend(); } };
+  Object.defineProperty(window, "speechSynthesis", { value: {
+    addEventListener() {},
+    getVoices: () => [["Eddy", "fr-FR"], ["Thomas", "fr-FR"], ["Microsoft Vivienne Natural", "fr-FR"], ["Samantha Natural", "en-US"]]
+      .map(([name, lang]) => ({ name, lang, voiceURI: name, localService: true })),
+    cancel() { window.__queue = []; },
+    speak(u) { if (u.text) { window.__queue.push(u); if (window.__queue.length === 1) u.onstart(); } },
+  } });
   window.supabase = { createClient: () => ({
     from,
     auth: {
@@ -41,6 +53,7 @@ function stub() {
     },
     functions: { invoke: async (_n, { body }) => {
       window.__sent = body;
+      await new Promise((r) => { window.__answer = r; });
       if (body.message === "panne") return { data: null, error: { context: new Response(JSON.stringify({ error: "Limite atteinte." })) } };
       tables.jarvis_taches.push({ id: next++, titre: "Appeler le dentiste", echeance: null, fait: false });
       return { data: { reponse: "C’est noté. <img src=x onerror=alert(1)> https://example.com/a.", actions: ["Tâche ajoutée : Appeler le dentiste"] }, error: null };
@@ -64,24 +77,56 @@ try {
   await page.waitForSelector(".msg.bot");
   assert.equal(await page.isVisible("#login"), false);
 
-  await page.fill("#text", "Ajoute : appeler le dentiste");
-  await page.press("#text", "Enter");
+  const mode = () => page.getAttribute("#app", "data-mode");
+  const capture = async (n) => { if (process.env.CAPTURE) { await page.waitForTimeout(1500); await page.screenshot({ path: `${process.env.CAPTURE}-${n}.png` }); } };
+  assert.equal(await mode(), "repos");
+  const image = () => page.evaluate(() => document.getElementById("orb").toDataURL());
+  const before = await image();
+  await page.waitForTimeout(200);
+  assert.notEqual(await image(), before, "la sphère doit être animée");
+  await capture("repos");
+
+  // Dictée depuis la sphère, réflexion, puis réponse lue à voix haute.
+  await page.click("#voice");
+  await page.click("#orb");
+  assert.equal(await mode(), "ecoute");
+  await page.evaluate(() => { window.__reco.onspeechstart(); window.__reco.onresult({ results: [[{ transcript: "Ajoute : appeler le dentiste" }]] }); });
+  await capture("ecoute");
+  await page.evaluate(() => window.__reco.onend());
+  assert.equal(await mode(), "reflexion");
+  assert.equal(await page.textContent("#state"), "Je réfléchis…");
+  await capture("reflexion");
+  await page.evaluate(() => window.__answer());
   await page.waitForSelector("text=✓ Tâche ajoutée");
+  assert.equal(await mode(), "parole");
+  await page.evaluate(() => window.__queue[0].onboundary());
+  await capture("parole");
+  assert.equal(await page.evaluate(() => window.__queue[0].voice.name), "Microsoft Vivienne Natural", "la voix française la plus naturelle est choisie");
+  assert.deepEqual(await page.evaluate(() => phrases("Il fait 3.5 degrés. Couvrez-vous ! Source : https://a.fr/x")), ["Il fait 3.5 degrés.", "Couvrez-vous !", "Source :"]);
+  await page.click("#orb");
+  assert.equal(await mode(), "repos", "toucher la sphère doit interrompre la lecture");
   assert.equal(await page.evaluate(() => window.__sent.message), "Ajoute : appeler le dentiste");
   assert.equal(await page.locator("#log img").count(), 0, "le HTML d’une réponse ne doit pas être interprété");
   assert.equal(await page.getAttribute("#log a", "href"), "https://example.com/a");
   assert.equal(await page.isEnabled("#send"), true);
 
   await page.click("#toggle");
+  assert.deepEqual(await page.$$eval("#pick option", (o) => o.map((x) => x.value)), ["Microsoft Vivienne Natural", "Thomas", "Eddy"]);
+  await page.selectOption("#pick", "Thomas");
+  assert.equal(await page.evaluate(() => window.__queue[0].voice.name), "Thomas", "choisir une voix la fait entendre");
+  await capture("reglages");
+  await page.evaluate(() => { for (const u of window.__queue) u.onend(); });
+  assert.equal(await mode(), "repos", "la sphère revient au repos à la fin de la lecture");
   await page.click('#tasks button:has-text("Fait")');
   await page.waitForSelector("text=Aucune tâche");
   assert.equal(await page.evaluate(() => window.__tables.jarvis_taches[0].fait), true);
 
   await page.fill("#text", "panne");
   await page.click("#send");
+  await page.evaluate(() => window.__answer());
   await page.waitForSelector(".msg.err:has-text('Limite atteinte.')");
   assert.equal(await page.inputValue("#text"), "panne", "le message refusé doit pouvoir être renvoyé");
-  if (process.env.CAPTURE) await page.screenshot({ path: process.env.CAPTURE });
+  assert.equal(await mode(), "repos");
 
   await page.click("#logout");
   await page.waitForSelector("#login", { state: "visible" });
