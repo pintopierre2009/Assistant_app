@@ -1,4 +1,4 @@
 {
   "nodeModulesDir": "none",
-  "workspace": ["./supabase/functions/jarvis", "./supabase/functions/skadi-voix"]
+  "workspace": ["./supabase/functions/jarvis"]
 }
