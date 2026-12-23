@@ -1,4 +1,4 @@
-# Jarvis
+# Scadi
 
 Assistant personnel : chat et voix en français, recherche web, mémoire et tâches.
 
@@ -6,11 +6,13 @@ Assistant personnel : chat et voix en français, recherche web, mémoire et tâc
 - `supabase/functions/jarvis` : la fonction Edge qui appelle Claude. Secret requis : `ANTHROPIC_API_KEY`.
 - `supabase/migrations` : les tables `jarvis_*`.
 
+« Jarvis » était le premier nom de l'assistant : la fonction et les tables le conservent.
+
 ## Base partagée avec Menu_app
 
-Jarvis utilise le même projet Supabase que Menu_app : mêmes comptes et même clé Claude.
+Scadi utilise le même projet Supabase que Menu_app : mêmes comptes et même clé Claude.
 L'inscription étant ouverte dans Menu_app, seuls les comptes présents dans `jarvis_membres`
-peuvent utiliser Jarvis, avec 100 messages au plus par 24 heures.
+peuvent utiliser Scadi, avec 100 messages au plus par 24 heures.
 
 Pour autoriser un compte, dans l'éditeur SQL de Supabase :
 
