@@ -1,0 +1,60 @@
+name: Vérifications
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  page:
+    name: HTML, JavaScript et test de la page
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Valider le HTML
+        run: npm run lint:html
+      - name: Analyser le JavaScript
+        run: npm run lint:js
+      - name: Installer Chromium
+        run: npx playwright install --with-deps chromium
+      - name: Test de la page
+        run: npm test
+
+  supabase-functions:
+    name: Fonctions Supabase (Deno)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      # Les étapes suivantes ne tournent que si le dépôt contient des
+      # fonctions Edge Supabase (dossier supabase/functions).
+      - id: detect
+        run: |
+          if [ -d supabase/functions ] && [ -n "$(find supabase/functions -name '*.ts' -print -quit)" ]; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "Aucune fonction Supabase dans le dépôt, rien à vérifier."
+          fi
+      - if: steps.detect.outputs.present == 'true'
+        uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+      - name: Lint
+        if: steps.detect.outputs.present == 'true'
+        run: deno lint supabase/functions
+      - name: Vérification des types
+        if: steps.detect.outputs.present == 'true'
+        run: find supabase/functions -name '*.ts' -print0 | xargs -0 deno check

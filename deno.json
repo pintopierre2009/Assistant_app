@@ -1,0 +1,4 @@
+{
+  "nodeModulesDir": "none",
+  "workspace": ["./supabase/functions/jarvis"]
+}

@@ -1,0 +1,7 @@
+{
+  "imports": {
+    "@anthropic-ai/sdk": "npm:@anthropic-ai/sdk@1.20.0",
+    "@anthropic-ai/sdk/helpers/beta/json-schema": "npm:@anthropic-ai/sdk@1.20.0/helpers/beta/json-schema",
+    "@supabase/supabase-js": "npm:@supabase/supabase-js@2.45.0"
+  }
+}

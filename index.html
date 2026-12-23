@@ -1,0 +1,190 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Jarvis</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#0B1218">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<style>
+:root{color-scheme:dark;--bg:#0B1218;--surface:#14202A;--ink:#E6EEF3;--muted:#93A6B3;--line:#263643;--accent:#5CC8E8;--accent-ink:#06202A;--warn:#F2A48F}
+*{box-sizing:border-box}[hidden]{display:none!important}
+body{margin:0;height:100dvh;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,sans-serif}
+button,input,textarea{font:inherit;color:inherit}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+main{height:100%;max-width:760px;margin:0 auto;display:flex;flex-direction:column;padding:max(12px,env(safe-area-inset-top)) 16px max(12px,env(safe-area-inset-bottom))}
+header{display:flex;align-items:center;gap:10px;padding-bottom:12px}
+h1{font-size:1.25rem;margin:0;margin-right:auto}h2{font-size:1rem;margin:0 0 8px}
+.orb{width:26px;height:26px;border-radius:50%;border:3px dashed var(--accent);background:radial-gradient(circle,var(--accent) 38%,transparent 42%)}
+.busy .orb{animation:spin 2.4s linear infinite}@keyframes spin{to{transform:rotate(1turn)}}
+@media(prefers-reduced-motion:reduce){.busy .orb{animation:none;opacity:.6}}
+.btn{background:var(--surface);border:1px solid var(--line);border-radius:10px;min-height:44px;padding:8px 14px;cursor:pointer}
+.btn[aria-pressed=true],.primary{background:var(--accent);border-color:var(--accent);color:var(--accent-ink);font-weight:600}
+.btn:disabled{opacity:.5;cursor:default}
+#log{flex:1;min-height:0;overflow-y:auto;display:flex;flex-direction:column;gap:12px;padding:4px 0 16px}
+.msg{max-width:88%;white-space:pre-wrap;overflow-wrap:anywhere}
+.msg.user{align-self:flex-end;background:var(--surface);border-radius:14px;padding:10px 14px}
+.msg a{color:var(--accent)}.done{color:var(--muted);font-size:.9rem}.err{color:var(--warn)}
+#ask{display:flex;gap:8px;align-items:flex-end}
+textarea,input{width:100%;background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:10px 12px;min-height:44px}
+textarea{resize:none;max-height:160px}
+#panel{border-bottom:1px solid var(--line);margin-bottom:12px;padding-bottom:12px;max-height:50%;overflow-y:auto}
+#panel ul{list-style:none;margin:0 0 16px;padding:0}
+#panel li{display:flex;align-items:center;gap:10px;padding:4px 0}#panel li span{flex:1;overflow-wrap:anywhere}
+#panel small{color:var(--muted);display:block}
+#login{max-width:340px;width:100%;margin:auto;display:grid;gap:12px}#login p{margin:0}
+.muted{color:var(--muted)}
+</style>
+</head>
+<body>
+<main id="app">
+<header>
+<span class="orb" aria-hidden="true"></span>
+<h1>Jarvis</h1>
+<button type="button" class="btn" id="voice" aria-pressed="false" hidden>Voix</button>
+<button type="button" class="btn" id="toggle" aria-expanded="false" aria-controls="panel" hidden>Tâches</button>
+</header>
+<form id="login" hidden>
+<p class="muted">Utilisez votre compte Menu_app.</p>
+<div><label for="email">Adresse e-mail</label><input id="email" type="email" autocomplete="username" required></div>
+<div><label for="pw">Mot de passe</label><input id="pw" type="password" autocomplete="current-password" required></div>
+<button type="submit" class="btn primary">Se connecter</button>
+<p class="err" id="login-err" role="alert"></p>
+</form>
+<section id="panel" aria-label="Tâches et mémoire" hidden>
+<h2>À faire</h2><ul id="tasks"></ul>
+<h2>Ce que Jarvis retient</h2><ul id="mem"></ul>
+<button type="button" class="btn" id="clear">Effacer la conversation</button>
+<button type="button" class="btn" id="logout">Se déconnecter</button>
+</section>
+<div id="log" role="log" aria-label="Conversation" hidden></div>
+<form id="ask" hidden>
+<button type="button" class="btn" id="mic" aria-pressed="false" hidden>Parler</button>
+<textarea id="text" rows="1" maxlength="8000" aria-label="Votre message" placeholder="Demandez quelque chose"></textarea>
+<button type="submit" class="btn primary" id="send">Envoyer</button>
+</form>
+</main>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.0/dist/umd/supabase.min.js"></script>
+<script>
+const SB_URL='https://pcrbucjkctgptjbwljuz.supabase.co',SB_KEY='sb_publishable_NK3mwulflYt2S0k5gHmepQ_Z-jxynOi';
+const sb=window.supabase?window.supabase.createClient(SB_URL,SB_KEY):null;
+const $=id=>document.getElementById(id);
+const Reco=window.SpeechRecognition||window.webkitSpeechRecognition;
+const canSpeak='speechSynthesis' in window;
+let user=null,busy=false,reco=null,voice=false;
+try{voice=canSpeak&&localStorage.getItem('jarvis-voix')==='1'}catch(e){}
+
+// Texte brut uniquement ; seules les adresses http(s) deviennent des liens.
+function bubble(cls,text){
+  const d=document.createElement('div');d.className='msg '+cls;
+  for(const part of text.split(/(https?:\/\/[^\s<>"]+)/)){
+    if(!/^https?:\/\//.test(part)){d.append(part);continue}
+    const url=part.replace(/[.,;:!?)\]]+$/,''),a=document.createElement('a');
+    a.href=url;a.textContent=url;a.target='_blank';a.rel='noopener noreferrer';d.append(a,part.slice(url.length));
+  }
+  $('log').append(d);$('log').scrollTop=$('log').scrollHeight;return d;
+}
+function say(text){
+  if(!voice)return;
+  speechSynthesis.cancel();
+  const u=new SpeechSynthesisUtterance(text.replace(/https?:\/\/\S+/g,''));
+  u.lang='fr-FR';const v=speechSynthesis.getVoices().find(x=>x.lang.startsWith('fr'));if(v)u.voice=v;
+  speechSynthesis.speak(u);
+}
+function setBusy(b){busy=b;$('app').classList.toggle('busy',b);$('send').disabled=b;$('mic').disabled=b}
+
+async function send(text){
+  text=text.trim();if(!text||busy)return;
+  // iOS n'autorise la voix qu'après un geste : une phrase vide l'active ici.
+  if(voice){speechSynthesis.cancel();speechSynthesis.speak(new SpeechSynthesisUtterance(''))}
+  setBusy(true);bubble('user',text);$('text').value='';
+  const wait=bubble('done','Jarvis réfléchit…');
+  let out;
+  try{
+    const {data,error}=await sb.functions.invoke('jarvis',{body:{message:text,fuseau:Intl.DateTimeFormat().resolvedOptions().timeZone}});
+    out=data;
+    if(error){try{out=await error.context.json()}catch(e){}if(!out||!out.error)out={error:'Jarvis est injoignable. Vérifiez votre connexion et réessayez.'}}
+  }catch(e){out={error:'Jarvis est injoignable. Vérifiez votre connexion et réessayez.'}}
+  wait.remove();
+  if(out.reponse)bubble('bot',out.reponse);
+  for(const a of out.actions||[])bubble('done','✓ '+a);
+  if(out.error){bubble('err',out.error);if(!$('text').value)$('text').value=text}
+  setBusy(false);
+  if(out.reponse)say(out.reponse);
+  if((out.actions||[]).length)loadPanel();
+}
+
+function row(list,text,sub,label,act){
+  const li=document.createElement('li'),s=document.createElement('span'),b=document.createElement('button');
+  s.textContent=text;
+  if(sub){const m=document.createElement('small');m.textContent=sub;s.append(m)}
+  b.type='button';b.className='btn';b.textContent=label;b.setAttribute('aria-label',label+' : '+text);
+  b.onclick=async()=>{b.disabled=true;const {error}=await act();if(error){b.disabled=false;bubble('err','La modification n’a pas été enregistrée.');return}loadPanel()};
+  li.append(s,b);list.append(li);
+}
+function empty(list,text){const li=document.createElement('li');li.className='muted';li.textContent=text;list.append(li)}
+async function loadPanel(){
+  const [t,m]=await Promise.all([
+    sb.from('jarvis_taches').select('id,titre,echeance').eq('fait',false).order('id'),
+    sb.from('jarvis_memoire').select('id,contenu').order('id')]);
+  const T=$('tasks'),M=$('mem');T.textContent='';M.textContent='';
+  if(t.error||m.error){empty(T,'Chargement impossible.');empty(M,'Chargement impossible.');return}
+  for(const x of t.data)row(T,x.titre,x.echeance?new Date(x.echeance).toLocaleString('fr-FR',{dateStyle:'medium',timeStyle:'short'}):'','Fait',()=>sb.from('jarvis_taches').update({fait:true}).eq('id',x.id));
+  for(const x of m.data)row(M,x.contenu,'','Oublier',()=>sb.from('jarvis_memoire').delete().eq('id',x.id));
+  if(!t.data.length)empty(T,'Aucune tâche. Dites par exemple « ajoute : appeler le dentiste ».');
+  if(!m.data.length)empty(M,'Rien pour le moment.');
+}
+
+async function show(u){
+  user=u;
+  $('login').hidden=!!u;
+  for(const id of ['log','ask','toggle'])$(id).hidden=!u;
+  $('voice').hidden=!u||!canSpeak;$('mic').hidden=!Reco;
+  $('log').textContent='';
+  if(!u){$('panel').hidden=true;$('toggle').setAttribute('aria-expanded','false');return}
+  const {data,error}=await sb.from('jarvis_messages').select('role,contenu').order('id',{ascending:false}).limit(50);
+  if(user!==u)return;
+  if(error)bubble('err','L’historique n’a pas pu être chargé.');
+  else if(!data.length)bubble('bot','Bonjour. Que puis-je faire pour vous ?');
+  else for(const m of data.reverse())bubble(m.role==='user'?'user':'bot',m.contenu);
+  loadPanel();
+}
+
+$('login').onsubmit=async e=>{
+  e.preventDefault();$('login-err').textContent='';
+  const {data,error}=await sb.auth.signInWithPassword({email:$('email').value.trim(),password:$('pw').value});
+  if(error){$('login-err').textContent='Connexion refusée : vérifiez l’adresse et le mot de passe.';return}
+  $('pw').value='';if(!user||user.id!==data.user.id)show(data.user);
+};
+$('ask').onsubmit=e=>{e.preventDefault();send($('text').value)};
+$('text').onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();send($('text').value)}};
+$('toggle').onclick=()=>{const p=$('panel');p.hidden=!p.hidden;$('toggle').setAttribute('aria-expanded',String(!p.hidden))};
+$('voice').setAttribute('aria-pressed',String(voice));
+$('voice').onclick=()=>{voice=!voice;$('voice').setAttribute('aria-pressed',String(voice));if(!voice)speechSynthesis.cancel();try{localStorage.setItem('jarvis-voix',voice?'1':'0')}catch(e){}};
+$('clear').onclick=async()=>{
+  if(!confirm('Effacer toute la conversation ? Les tâches et la mémoire sont conservées.'))return;
+  const {error}=await sb.from('jarvis_messages').delete().eq('user_id',user.id);
+  if(error)bubble('err','La conversation n’a pas pu être effacée.');else $('log').textContent='';
+};
+$('logout').onclick=()=>sb.auth.signOut();
+$('mic').onclick=()=>{
+  if(reco){reco.stop();return}
+  if(canSpeak)speechSynthesis.cancel();
+  let heard='';reco=new Reco();reco.lang='fr-FR';reco.interimResults=true;
+  reco.onresult=e=>{heard=Array.from(e.results,r=>r[0].transcript).join('');$('text').value=heard};
+  reco.onerror=e=>{if(e.error==='not-allowed')bubble('err','Autorisez le micro dans les réglages du navigateur pour parler à Jarvis.')};
+  reco.onend=()=>{reco=null;$('mic').setAttribute('aria-pressed','false');$('mic').textContent='Parler';if(heard)send(heard)};
+  reco.start();$('mic').setAttribute('aria-pressed','true');$('mic').textContent='J’écoute';
+};
+
+(async()=>{
+  if(!sb){$('log').hidden=false;bubble('err','Jarvis n’a pas pu se charger. Vérifiez votre connexion et rechargez la page.');return}
+  sb.auth.onAuthStateChange((ev,s)=>{const u=s?s.user:null;if((u&&u.id)===(user&&user.id))return;setTimeout(()=>show(u),0)});
+  const {data}=await sb.auth.getSession();
+  if(!user)show(data.session?data.session.user:null);
+})();
+</script>
+</body>
+</html>
