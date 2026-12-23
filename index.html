@@ -2,7 +2,7 @@
 <html lang="fr">
 <head>
 <meta charset="utf-8">
-<title>Scadi</title>
+<title>Skadi</title>
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex">
 <meta name="theme-color" content="#0B1218">
@@ -42,7 +42,7 @@ textarea{resize:none;max-height:160px}
 <main id="app">
 <header>
 <span class="orb" aria-hidden="true"></span>
-<h1>Scadi</h1>
+<h1>Skadi</h1>
 <button type="button" class="btn" id="voice" aria-pressed="false" hidden>Voix</button>
 <button type="button" class="btn" id="toggle" aria-expanded="false" aria-controls="panel" hidden>Tâches</button>
 </header>
@@ -55,7 +55,7 @@ textarea{resize:none;max-height:160px}
 </form>
 <section id="panel" aria-label="Tâches et mémoire" hidden>
 <h2>À faire</h2><ul id="tasks"></ul>
-<h2>Ce que Scadi retient</h2><ul id="mem"></ul>
+<h2>Ce que Skadi retient</h2><ul id="mem"></ul>
 <button type="button" class="btn" id="clear">Effacer la conversation</button>
 <button type="button" class="btn" id="logout">Se déconnecter</button>
 </section>
@@ -100,13 +100,13 @@ async function send(text){
   // iOS n'autorise la voix qu'après un geste : une phrase vide l'active ici.
   if(voice){speechSynthesis.cancel();speechSynthesis.speak(new SpeechSynthesisUtterance(''))}
   setBusy(true);bubble('user',text);$('text').value='';
-  const wait=bubble('done','Scadi réfléchit…');
+  const wait=bubble('done','Skadi réfléchit…');
   let out;
   try{
     const {data,error}=await sb.functions.invoke('jarvis',{body:{message:text,fuseau:Intl.DateTimeFormat().resolvedOptions().timeZone}});
     out=data;
-    if(error){try{out=await error.context.json()}catch(e){}if(!out||!out.error)out={error:'Scadi est injoignable. Vérifiez votre connexion et réessayez.'}}
-  }catch(e){out={error:'Scadi est injoignable. Vérifiez votre connexion et réessayez.'}}
+    if(error){try{out=await error.context.json()}catch(e){}if(!out||!out.error)out={error:'Skadi est injoignable. Vérifiez votre connexion et réessayez.'}}
+  }catch(e){out={error:'Skadi est injoignable. Vérifiez votre connexion et réessayez.'}}
   wait.remove();
   if(out.reponse)bubble('bot',out.reponse);
   for(const a of out.actions||[])bubble('done','✓ '+a);
@@ -174,13 +174,13 @@ $('mic').onclick=()=>{
   if(canSpeak)speechSynthesis.cancel();
   let heard='';reco=new Reco();reco.lang='fr-FR';reco.interimResults=true;
   reco.onresult=e=>{heard=Array.from(e.results,r=>r[0].transcript).join('');$('text').value=heard};
-  reco.onerror=e=>{if(e.error==='not-allowed')bubble('err','Autorisez le micro dans les réglages du navigateur pour parler à Scadi.')};
+  reco.onerror=e=>{if(e.error==='not-allowed')bubble('err','Autorisez le micro dans les réglages du navigateur pour parler à Skadi.')};
   reco.onend=()=>{reco=null;$('mic').setAttribute('aria-pressed','false');$('mic').textContent='Parler';if(heard)send(heard)};
   reco.start();$('mic').setAttribute('aria-pressed','true');$('mic').textContent='J’écoute';
 };
 
 (async()=>{
-  if(!sb){$('log').hidden=false;bubble('err','Scadi n’a pas pu se charger. Vérifiez votre connexion et rechargez la page.');return}
+  if(!sb){$('log').hidden=false;bubble('err','Skadi n’a pas pu se charger. Vérifiez votre connexion et rechargez la page.');return}
   sb.auth.onAuthStateChange((ev,s)=>{const u=s?s.user:null;if((u&&u.id)===(user&&user.id))return;setTimeout(()=>show(u),0)});
   const {data}=await sb.auth.getSession();
   if(!user)show(data.session?data.session.user:null);

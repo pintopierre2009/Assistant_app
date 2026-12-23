@@ -1,7 +1,7 @@
 {
   "name": "assistant-app",
   "private": true,
-  "description": "Vérifications automatiques de Scadi, assistant personnel (page unique index.html)",
+  "description": "Vérifications automatiques de Skadi, assistant personnel (page unique index.html)",
   "scripts": {
     "lint:html": "html-validate index.html",
     "lint:js": "eslint index.html",
