@@ -215,13 +215,14 @@ function rank(v){
 function voices(){return canSpeak?speechSynthesis.getVoices().filter(v=>/^fr/i.test(v.lang)).sort((a,b)=>rank(b)-rank(a)):[]}
 // « n: » désigne une voix neuronale calculée ici (voix-worker.js), « a: » une
 // voix fournie par l'appareil.
-const NEURAL=[['siwis','Siwis (féminine)'],['jessica','Jessica (féminine)'],['pierre','Pierre (masculine)']];
+const NEURAL=[['jessica','Jessica (féminine)'],['siwis','Siwis (féminine)'],['pierre','Pierre (masculine)']];
 const canNeural=!!(window.Worker&&window.WebAssembly&&window.AudioContext&&window.caches);
 function choice(){
   let id='';try{id=localStorage.getItem('skadi-voix')||''}catch(e){}
   if(canNeural&&NEURAL.some(c=>'n:'+c[0]===id))return id;
   const all=voices();
-  return all.some(v=>'a:'+v.voiceURI===id)?id:all.length?'a:'+all[0].voiceURI:'';
+  if(all.some(v=>'a:'+v.voiceURI===id))return id;
+  return canNeural?'n:'+NEURAL[0][0]:all.length?'a:'+all[0].voiceURI:'';
 }
 function deviceVoice(){const id=choice(),all=voices();return all.find(v=>'a:'+v.voiceURI===id)||all[0]||null}
 function fillVoices(){
@@ -268,7 +269,7 @@ function unlock(){
   if(!audio)audio=new AudioContext();
   if(audio.state!=='running')audio.resume().catch(()=>{});
 }
-let worker=null,calls=new Map(),callId=0;
+let worker=null,calls=new Map(),callId=0,ready='';
 function ask(voix,texte,progress){
   if(!worker){
     worker=new Worker('voix-worker.js');
@@ -279,7 +280,7 @@ function ask(voix,texte,progress){
     };
     worker.onerror=()=>{
       for(const c of calls.values())c.ko(new Error('La voix naturelle n’a pas pu démarrer sur cet appareil.'));
-      calls.clear();worker.terminate();worker=null;
+      calls.clear();worker.terminate();worker=null;ready='';
     };
   }
   return new Promise((ok,ko)=>{calls.set(++callId,{ok,ko,progress});worker.postMessage({id:callId,voix,texte})});
@@ -320,17 +321,28 @@ async function sayNeural(list,voix,test){
 }
 // Télécharge ou recharge la voix neuronale, avec la progression dans le menu.
 async function prepare(voix){
+  if(ready===voix)return true;
   const info=$('voice-info');
   info.textContent='Préparation de la voix…';
   try{
     await ask(voix,'',(n,t)=>{info.textContent='Téléchargement de la voix : '+(t?Math.min(100,Math.round(n/t*100))+' %':Math.round(n/1e6)+' Mo')});
-    info.textContent='Voix prête. Elle fonctionne sur cet appareil, sans rien envoyer.';return true;
+    info.textContent='Voix prête. Elle fonctionne sur cet appareil, sans rien envoyer.';ready=voix;return true;
   }catch(e){info.textContent='Voix indisponible : '+e.message;return false}
+}
+function autoPrepare(){
+  const id=choice(),net=navigator.connection;
+  if(!voice||!id.startsWith('n:'))return;
+  // Pas de gros téléchargement automatique sur un forfait mobile.
+  if(net&&(net.type==='cellular'||net.saveData))caches.has('skadi-voix').then(ok=>{
+    if(ok)prepare(id.slice(2));else $('voice-info').textContent='Voix naturelle non téléchargée (réseau mobile). Choisissez-la ici pour la télécharger quand même, environ 100 Mo.';
+  });
+  else prepare(id.slice(2));
 }
 function say(text,test){
   hush();
   const list=phrases(text),id=choice();if(!list.length)return;
-  if(id.startsWith('n:')&&audio)sayNeural(list,id.slice(2),test);else sayDevice(list);
+  // Tant que la voix naturelle se prépare, celle de l'appareil la remplace.
+  if(id==='n:'+ready&&audio)sayNeural(list,id.slice(2),test);else sayDevice(list);
 }
 function hush(){const job=speech;speech=null;orb.meter(null);if(job)job.stop();setMode()}
 function setBusy(b){busy=b;setMode();$('send').disabled=b;$('mic').disabled=b}
@@ -401,7 +413,7 @@ $('ask').onsubmit=e=>{e.preventDefault();send($('text').value)};
 $('text').onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();send($('text').value)}};
 $('toggle').onclick=()=>{const p=$('panel');p.hidden=!p.hidden;$('toggle').setAttribute('aria-expanded',String(!p.hidden))};
 $('voice').setAttribute('aria-pressed',String(voice));
-$('voice').onclick=()=>{voice=!voice;if(voice)unlock();$('voice').setAttribute('aria-pressed',String(voice));if(!voice)hush();try{localStorage.setItem('jarvis-voix',voice?'1':'0')}catch(e){}};
+$('voice').onclick=()=>{voice=!voice;if(voice){unlock();autoPrepare()}$('voice').setAttribute('aria-pressed',String(voice));if(!voice)hush();try{localStorage.setItem('jarvis-voix',voice?'1':'0')}catch(e){}};
 $('clear').onclick=async()=>{
   if(!confirm('Effacer toute la conversation ? Les tâches et la mémoire sont conservées.'))return;
   const {error}=await sb.from('jarvis_messages').delete().eq('user_id',user.id);
@@ -427,7 +439,7 @@ $('pick').onchange=async()=>{
   say('Bonjour, je suis Skadi. Voici ma voix.',true);
 };
 fillVoices();if(canSpeak)speechSynthesis.addEventListener('voiceschanged',fillVoices);
-if(voice&&choice().startsWith('n:'))prepare(choice().slice(2));
+autoPrepare();
 // Toucher la sphère : la faire taire, ou lui parler.
 $('orb').onclick=()=>{if(speech)hush();else if(user&&Reco&&!busy)$('mic').click()};
 

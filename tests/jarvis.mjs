@@ -101,6 +101,7 @@ try {
 
   // Dictée depuis la sphère, réflexion, puis réponse lue à voix haute.
   await page.click("#voice");
+  await page.waitForSelector("#voice-info:has-text('Voix prête')", { state: "attached" });
   await page.click("#orb");
   assert.equal(await mode(), "ecoute");
   await page.evaluate(() => { window.__reco.onspeechstart(); window.__reco.onresult({ results: [[{ transcript: "Ajoute : appeler le dentiste" }]] }); });
@@ -113,9 +114,9 @@ try {
   await page.waitForSelector("text=✓ Tâche ajoutée");
   const until = (m) => page.waitForSelector(`#app[data-mode="${m}"]`);
   await until("parole");
-  // Sans choix de l'utilisateur : meilleure voix de l'appareil, aucun téléchargement.
-  assert.equal(await page.evaluate(() => window.__queue[0].voice.name), "Microsoft Vivienne Natural");
-  assert.equal(await page.evaluate(() => window.__tts.length), 0);
+  // Sans choix de l'utilisateur : Jessica, préparée à l'activation de la voix.
+  assert.deepEqual(await page.evaluate(() => window.__tts[0]), { voix: "jessica", texte: "C’est noté." });
+  assert.equal(await page.evaluate(() => window.__queue.length), 0, "la voix de l’appareil reste silencieuse");
   await capture("parole");
   assert.deepEqual(await page.evaluate(() => phrases("Il fait 3.5 degrés. Couvrez-vous ! Source : https://a.fr/x")), ["Il fait 3.5 degrés.", "Couvrez-vous !", "Source :"]);
   await page.click("#orb");
@@ -137,7 +138,7 @@ try {
   await page.evaluate(() => { window.__queue = []; });
   await page.selectOption("#pick", "n:siwis");
   await until("parole");
-  assert.deepEqual(await page.evaluate(() => window.__tts[0]), { voix: "siwis", texte: "Bonjour, je suis Skadi." });
+  assert.deepEqual(await page.evaluate(() => window.__tts.find((t) => t.voix === "siwis")), { voix: "siwis", texte: "Bonjour, je suis Skadi." });
   assert.match(await page.textContent("#voice-info"), /Voix prête/);
   assert.equal(await page.evaluate(() => window.__queue.length), 0, "la voix de l’appareil reste silencieuse");
   await page.evaluate(() => hush());
