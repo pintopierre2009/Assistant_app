@@ -4,7 +4,7 @@
   "description": "Vérifications automatiques de Skadi, assistant personnel (page unique index.html)",
   "scripts": {
     "lint:html": "html-validate index.html",
-    "lint:js": "eslint index.html",
+    "lint:js": "eslint index.html voix-worker.js",
     "test": "node tests/jarvis.mjs",
     "check": "npm run lint:html && npm run lint:js && npm test"
   },

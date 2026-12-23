@@ -60,7 +60,7 @@ textarea{resize:none;field-sizing:content;max-height:160px}
 <h2>Ce que Skadi retient</h2><ul id="mem"></ul>
 <div><h2><label for="pick">Voix de Skadi</label></h2>
 <select id="pick"></select>
-<p class="muted">Choisissez une voix pour l’écouter. Les voix Google Cloud reçoivent le texte des réponses lues.</p></div>
+<p class="muted" id="voice-info" role="status">Choisissez une voix pour l’écouter. Les voix naturelles pèsent environ 100 Mo : préférez le Wi-Fi.</p></div>
 <button type="button" class="btn" id="clear">Effacer la conversation</button>
 <button type="button" class="btn" id="logout">Se déconnecter</button>
 </section>
@@ -213,13 +213,15 @@ function rank(v){
   return p;
 }
 function voices(){return canSpeak?speechSynthesis.getVoices().filter(v=>/^fr/i.test(v.lang)).sort((a,b)=>rank(b)-rank(a)):[]}
-// « g: » désigne une voix Google Cloud, « a: » une voix de l'appareil.
-const CLOUD=[['Aoede','féminine, chaleureuse'],['Kore','féminine, posée'],['Leda','féminine, jeune'],['Zephyr','féminine, vive'],
-  ['Charon','masculine, grave'],['Orus','masculine, ferme'],['Puck','masculine, enjouée'],['Fenrir','masculine, énergique']];
+// « n: » désigne une voix neuronale calculée ici (voix-worker.js), « a: » une
+// voix fournie par l'appareil.
+const NEURAL=[['siwis','Siwis (féminine)'],['jessica','Jessica (féminine)'],['pierre','Pierre (masculine)']];
+const canNeural=!!(window.Worker&&window.WebAssembly&&window.AudioContext&&window.caches);
 function choice(){
   let id='';try{id=localStorage.getItem('skadi-voix')||''}catch(e){}
-  if(id.startsWith('a:')&&voices().some(v=>'a:'+v.voiceURI===id))return id;
-  return CLOUD.some(c=>'g:'+c[0]===id)?id:'g:'+CLOUD[0][0];
+  if(canNeural&&NEURAL.some(c=>'n:'+c[0]===id))return id;
+  const all=voices();
+  return all.some(v=>'a:'+v.voiceURI===id)?id:all.length?'a:'+all[0].voiceURI:'';
 }
 function deviceVoice(){const id=choice(),all=voices();return all.find(v=>'a:'+v.voiceURI===id)||all[0]||null}
 function fillVoices(){
@@ -229,7 +231,8 @@ function fillVoices(){
     const g=document.createElement('optgroup');g.label=label;P.append(g);
     for(const [id,name] of list){const o=document.createElement('option');o.value=id;o.textContent=name;o.selected=id===now;g.append(o)}
   };
-  group('Google Cloud (naturelles)',CLOUD.map(([n,d])=>['g:'+n,n+' ('+d+')']));
+  if(!now){const o=document.createElement('option');o.value='';o.textContent='Choisir une voix';P.append(o)}
+  if(canNeural)group('Naturelles (à télécharger une fois)',NEURAL.map(([n,d])=>['n:'+n,d]));
   group('Voix de cet appareil',voices().map(v=>['a:'+v.voiceURI,v.name]));
 }
 // Phrase par phrase : l'intonation retombe naturellement et les longs textes
@@ -265,27 +268,32 @@ function unlock(){
   if(!audio)audio=new AudioContext();
   if(audio.state!=='running')audio.resume().catch(()=>{});
 }
-async function fetchVoice(texte,voix){
-  const {data,error}=await sb.functions.invoke('skadi-voix',{body:{texte,voix}});
-  if(error){let m='';try{m=(await error.context.json()).error}catch(e){}throw new Error(m||'La voix en ligne est injoignable.')}
-  const raw=atob(data.audio),bytes=new Uint8Array(raw.length);
-  for(let i=0;i<raw.length;i++)bytes[i]=raw.charCodeAt(i);
-  return audio.decodeAudioData(bytes.buffer);
-}
-// Première phrase seule pour démarrer vite, puis des groupes plus longs dont
-// le suivant est préparé pendant la lecture.
-function batches(list){
-  const out=[];
-  for(const x of list.flatMap(p=>p.match(/[^]{1,1200}(?=\s|$)|[^]{1,1200}/g).map(y=>y.trim()).filter(Boolean))){
-    const k=out.length-1;
-    if(k>0&&out[k].length+x.length<500)out[k]+=' '+x;else out.push(x);
+let worker=null,calls=new Map(),callId=0;
+function ask(voix,texte,progress){
+  if(!worker){
+    worker=new Worker('voix-worker.js');
+    worker.onmessage=({data:m})=>{
+      const c=calls.get(m.id);if(!c)return;
+      if(m.recu){if(c.progress)c.progress(m.recu,m.total);return}
+      calls.delete(m.id);if(m.erreur)c.ko(new Error(m.erreur));else c.ok(m);
+    };
+    worker.onerror=()=>{
+      for(const c of calls.values())c.ko(new Error('La voix naturelle n’a pas pu démarrer sur cet appareil.'));
+      calls.clear();worker.terminate();worker=null;
+    };
   }
-  return out;
+  return new Promise((ok,ko)=>{calls.set(++callId,{ok,ko,progress});worker.postMessage({id:callId,voix,texte})});
 }
-async function sayCloud(list,voix,test){
-  const parts=batches(list),job={loading:true,src:null,stop(){if(job.src)job.src.stop()}};
+async function synth(texte,voix){
+  const {son,taux}=await ask(voix,texte),b=audio.createBuffer(1,son.length,taux);
+  b.copyToChannel(son,0);return b;
+}
+// Une phrase est lue pendant que la suivante se prépare.
+async function sayNeural(list,voix,test){
+  const parts=list.flatMap(p=>p.match(/[^]{1,400}(?=\s|$)|[^]{1,400}/g).map(y=>y.trim()).filter(Boolean));
+  const job={loading:true,src:null,stop(){if(job.src)job.src.stop()}};
   let i=0;speech=job;setMode();
-  const get=k=>{const p=fetchVoice(parts[k],voix);p.catch(()=>{});return p};
+  const get=k=>{const p=synth(parts[k],voix);p.catch(()=>{});return p};
   try{
     let next=get(0);
     for(;i<parts.length;i++){
@@ -299,19 +307,30 @@ async function sayCloud(list,voix,test){
       job.src=src;job.loading=false;setMode();orb.meter(volume(an,4));orb.word();
       await new Promise(ok=>{src.onended=ok;src.start()});
       if(speech!==job)return;
+      await new Promise(ok=>setTimeout(ok,180));
+      if(speech!==job)return;
     }
     finish(job);
   }catch(e){
     if(speech!==job)return;
     finish(job);
     // Un essai de voix montre l'erreur ; une réponse continue avec l'appareil.
-    if(test)bubble('err',e.message);else sayDevice(parts.slice(i).flatMap(phrases));
+    if(test)bubble('err',e.message);else sayDevice(parts.slice(i));
   }
+}
+// Télécharge ou recharge la voix neuronale, avec la progression dans le menu.
+async function prepare(voix){
+  const info=$('voice-info');
+  info.textContent='Préparation de la voix…';
+  try{
+    await ask(voix,'',(n,t)=>{info.textContent='Téléchargement de la voix : '+(t?Math.min(100,Math.round(n/t*100))+' %':Math.round(n/1e6)+' Mo')});
+    info.textContent='Voix prête. Elle fonctionne sur cet appareil, sans rien envoyer.';return true;
+  }catch(e){info.textContent='Voix indisponible : '+e.message;return false}
 }
 function say(text,test){
   hush();
   const list=phrases(text),id=choice();if(!list.length)return;
-  if(id.startsWith('g:')&&audio)sayCloud(list,id.slice(2),test);else sayDevice(list);
+  if(id.startsWith('n:')&&audio)sayNeural(list,id.slice(2),test);else sayDevice(list);
 }
 function hush(){const job=speech;speech=null;orb.meter(null);if(job)job.stop();setMode()}
 function setBusy(b){busy=b;setMode();$('send').disabled=b;$('mic').disabled=b}
@@ -400,8 +419,15 @@ $('mic').onclick=()=>{
   reco.start();startMeter();setMode();$('mic').setAttribute('aria-pressed','true');$('mic').textContent='J’écoute';
 };
 
-$('pick').onchange=()=>{try{localStorage.setItem('skadi-voix',$('pick').value)}catch(e){}unlock();say('Bonjour, je suis Skadi. Voici ma voix.',true)};
+$('pick').onchange=async()=>{
+  const id=$('pick').value;if(!id)return;
+  try{localStorage.setItem('skadi-voix',id)}catch(e){}
+  unlock();hush();
+  if(id.startsWith('n:')&&(!(await prepare(id.slice(2)))||choice()!==id))return;
+  say('Bonjour, je suis Skadi. Voici ma voix.',true);
+};
 fillVoices();if(canSpeak)speechSynthesis.addEventListener('voiceschanged',fillVoices);
+if(voice&&choice().startsWith('n:'))prepare(choice().slice(2));
 // Toucher la sphère : la faire taire, ou lui parler.
 $('orb').onclick=()=>{if(speech)hush();else if(user&&Reco&&!busy)$('mic').click()};
 
